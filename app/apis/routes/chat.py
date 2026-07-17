@@ -4,7 +4,7 @@ from langchain_core.messages import HumanMessage
 from app.agent_registry import get_deep_agent
 from app.validation_models import ChatRequest
 
-chat_router = APIRouter()
+chat_router = APIRouter(tags=["chat"])
 
 
 

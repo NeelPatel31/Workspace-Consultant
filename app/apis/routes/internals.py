@@ -6,7 +6,7 @@ from fastapi.responses import Response, JSONResponse, StreamingResponse
 from app.utils import logger, postgres_health, redis_health, add_token, read_stream
 from app.validation_models import AddTokenRequest, ReadStreamRequest
 
-internals_router = APIRouter()
+internals_router = APIRouter(tags=["internals"])
 
 
 
