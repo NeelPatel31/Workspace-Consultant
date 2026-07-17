@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 
 
-from app.apis import router
+from app.apis import routes
 from app.config import settings
 from app.utils import connect_redis, close_redis, init_db, close_db
 
@@ -28,4 +28,5 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(router)
+for route in routes:
+    app.include_router(route)
