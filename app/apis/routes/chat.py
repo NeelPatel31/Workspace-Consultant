@@ -2,7 +2,7 @@ import time
 from fastapi import APIRouter
 from fastapi.responses import Response
 
-from app.utils import logger
+from app.utils import logger, postgres_health, redis_health
 
 router = APIRouter()
 
@@ -27,16 +27,16 @@ async def health_check(response: Response):
         "status": "healthy",
         "timestamp": start_time,
         "services": {
-            "api": {"status": "healthy"}
+            "postgres": await postgres_health(),
+            "redis": await redis_health(),
         }
     }
 
     # Calculate response time
     health_status["response_time_ms"] = round((time.time() - start_time) * 1000, 2)
 
-    # Set appropriate status code
-    if health_status["status"] != "healthy":
-        response.status_code = 503
-        logger.warning(f"Health check returned unhealthy status: {health_status}")
-
+    st = health_status["services"]["redis"] and health_status["services"]["postgres"]["healthy"]
+    health_status["status"] = "healthy" if st else "unhealthy"
+    response.status_code = 200 if st else 503
+    logger.info(f"Health check returned {health_status['status']} status: {health_status}")
     return health_status

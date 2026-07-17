@@ -1,12 +1,24 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from contextlib import asynccontextmanager
 
 
 from app.apis import router
 from app.config import settings
+from app.utils import connect_redis, close_redis, init_db, close_db
 
 
-app = FastAPI(title="Workspace Consultant")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await connect_redis()
+    await init_db()
+    yield
+    await close_redis()
+    await close_db()
+
+
+
+app = FastAPI(title="Workspace Consultant", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
