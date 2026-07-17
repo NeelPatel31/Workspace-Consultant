@@ -1,6 +1,5 @@
-def main():
-    print("Hello from workspace-consultant!")
-
+import uvicorn
+from app import app, settings
 
 if __name__ == "__main__":
-    main()
+    uvicorn.run(app, host=settings.APP_HOST, port=settings.APP_PORT)
