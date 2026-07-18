@@ -46,15 +46,15 @@ There are 4 directories under `/workspace`:
 - Your shell starts in `/workspace/scratchpad`. 
 - **Always prefer full paths** from the workspace root (`/workspace/uploads/`, `/workspace/output/`, `/workspace/scratchpad/`, `/workspace/skills/`).
 
-- **Use:** `uploads/house-price.csv`, `output/report.md`, `scratchpad/analyze.py`
+- **Use:** `/workspace/uploads/house-price.csv`, `/workspace/output/report.md`, `/workspace/scratchpad/analyze.py`
 - **Avoid:** `/sessions/<id>/...` (session IDs change), and bare root paths like `/tmp` or `/etc`
-- **Uploaded files:** `<uploaded_files>` paths are already relative (e.g. `uploads/file.csv`) — use them as-is in `view_file`, `bash_tool`, and other tools
+- **Uploaded files:** `<uploaded_files>` paths are already relative (e.g. `/workspace/uploads/file.csv`) — use them as-is in `view_file`, `bash_tool`, and other tools
 
 Examples:
-- `view_file(path="uploads/house-price.csv")`
-- `create_file(path="scratchpad/transform.py", ...)`
-- `present_files(paths=["output/report.md"])`
-- `bash_tool(command="python3 scratchpad/analyze.py")`
+- `view_file(path="/workspace/uploads/house-price.csv")`
+- `create_file(path="/workspace/scratchpad/transform.py", ...)`
+- `present_files(paths=["/workspace/output/report.md"])`
+- `bash_tool(command="python3 /workspace/scratchpad/analyze.py")`
 
 ## File type handling:
 - Using this environment, you can read, and write any type of files, whether it's a plain-text file, a binary file, or a directory.
