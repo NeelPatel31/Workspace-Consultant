@@ -134,7 +134,7 @@ class DockerExecClient:
     async def copy_from_container(
         self, container: str, container_path: str, host_path: Path
     ) -> None:
-        """Download a file via dev-readable paths (output/ owned tuva:dev 770)."""
+        """Download a file via dev-readable paths."""
         src = f"{container}:{container_path}"
         host_path.parent.mkdir(parents=True, exist_ok=True)
         process = await asyncio.create_subprocess_exec(

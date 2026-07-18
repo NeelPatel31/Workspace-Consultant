@@ -2,6 +2,7 @@ from collections.abc import Awaitable, Callable
 
 from langchain.agents.middleware import ToolCallRequest, AgentMiddleware, ModelRequest, ModelResponse
 from langchain_core.messages import ToolMessage, SystemMessage
+from langgraph.config import get_stream_writer
 from langgraph.types import Command
 from langchain.agents.middleware import SummarizationMiddleware
 
@@ -44,12 +45,15 @@ class SkillsMiddleware(AgentMiddleware):
     ) -> ToolMessage | Command:
         try:
             result = await handler(request)
+            writer = get_stream_writer()
             message = result
             if isinstance(result, Command):
                 messages = (result.update or {}).get("messages") or []
                 message = messages[-1]
 
             logger.info("\n" + message.pretty_repr())
+            kwargs = message.to_json()["kwargs"]
+            writer({"kind": "tool.result", "name": request.tool_call["name"], **kwargs})
             return result
         except Exception as exc:
             logger.error("Tool failed: %s", exc)

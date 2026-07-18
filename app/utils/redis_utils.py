@@ -6,6 +6,7 @@ from app.utils import logger
 
 
 STREAM_PREFIX = "stream:"
+SESSION_PREFIX = "session:"
 STREAM_TTL_SECONDS = 300
 DONE_TOKEN = "[DONE]"
 
@@ -44,6 +45,28 @@ async def redis_health() -> bool:
 
 def _stream_key(prompt_id: str) -> str:
     return f"{STREAM_PREFIX}{prompt_id}"
+
+
+def _session_key(session_id: str) -> str:
+    return f"{SESSION_PREFIX}{session_id}"
+
+
+async def register_prompt(session_id: str, prompt_id: str) -> None:
+    """Record that a prompt_id belongs to a session_id."""
+    if _redis is None:
+        raise RuntimeError("Redis is not initialized. Call connect_redis() first.")
+
+    key = _session_key(session_id)
+    await _redis.sadd(key, prompt_id)
+    await _redis.expire(key, STREAM_TTL_SECONDS)
+
+
+async def prompt_belongs_to_session(session_id: str, prompt_id: str) -> bool:
+    """Return True if prompt_id was registered under session_id."""
+    if _redis is None:
+        raise RuntimeError("Redis is not initialized. Call connect_redis() first.")
+
+    return bool(await _redis.sismember(_session_key(session_id), prompt_id))
 
 
 async def add_token(prompt_id: str, token: str) -> None:

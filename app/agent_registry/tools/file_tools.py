@@ -2,7 +2,7 @@ from langchain.tools import ToolRuntime, tool
 from langchain_core.messages import ToolMessage
 from langgraph.config import get_stream_writer
 from langgraph.types import Command
-
+from pydantic import BaseModel, Field, ConfigDict
 
 from ...container_handlers import CONTAINER_MANAGER
 from ...container_handlers.errors import ContainerFileSystemError
@@ -48,7 +48,17 @@ def _file_tool_response(
     )
 
 
-@tool(description=BASH_TOOL_DESCRIPTION, parse_docstring=True)
+class BashToolInput(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    description: str = Field(..., description="How this tool call will be useful.")
+    command: str = Field(..., description="The bash command to execute.")
+    runtime: ToolRuntime
+    restart: bool = Field(description="Whether to restart the command.", default=False)
+    timeout: int | None = Field(description="The timeout for the command.", default=None)
+
+
+@tool(description=BASH_TOOL_DESCRIPTION, parse_docstring=True, args_schema=BashToolInput)
 async def bash_tool(
     description: str,
     command: str,
@@ -56,15 +66,15 @@ async def bash_tool(
     restart: bool = False,
     timeout: int | None = None,
 ):
-    """Execute a bash command in the file system.
+    # """Execute a bash command in the file system.
 
-    Args:
-        description: The description of the command to execute.
-        command: The bash command to execute.
-        runtime: The runtime of the tool.
-        restart: Whether to restart the command.
-        timeout: The timeout for the command.
-    """
+    # Args:
+    #     description: The description of the command to execute.
+    #     command: The bash command to execute.
+    #     runtime: The runtime of the tool.
+    #     restart: Whether to restart the command.
+    #     timeout: The timeout for the command.
+    # """
     try:
         print(f"Executing command: {command}")
         session_id = _session_id(runtime)
@@ -82,7 +92,15 @@ async def bash_tool(
     return _file_tool_response(runtime, feedback, is_error=is_error)
 
 
-@tool(description=VIEW_FILE_DESCRIPTION, parse_docstring=True)
+class ViewFileInput(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    path: str = Field(..., description="The path of the file to view.")
+    description: str = Field(..., description="How this tool call will be useful.")
+    runtime: ToolRuntime
+    view_range: list[int] | None = Field(description="The range of lines to view.", default=None)
+    max_chars: int | None = Field(description="The maximum number of characters to view.", default=None)
+
+@tool(description=VIEW_FILE_DESCRIPTION, parse_docstring=True, args_schema=ViewFileInput)
 async def view_file(
     path: str,
     description: str,
@@ -90,15 +108,15 @@ async def view_file(
     view_range: list[int] | None = None,
     max_chars: int | None = None,
 ) -> Command:
-    """View the contents of a file in the file system.
+    # """View the contents of a file in the file system.
 
-    Args:
-        path: The path of the file to view.
-        description: The description of the file to view.
-        runtime: The runtime of the tool.
-        view_range: The range of lines to view.
-        max_chars: The maximum number of characters to view.
-    """
+    # Args:
+    #     path: The path of the file to view.
+    #     description: The description of the file to view.
+    #     runtime: The runtime of the tool.
+    #     view_range: The range of lines to view.
+    #     max_chars: The maximum number of characters to view.
+    # """
     try:
         msg = await view_container_path_content(
             _session_id(runtime),
@@ -115,7 +133,15 @@ async def view_file(
     return _file_tool_response(runtime, msg)
 
 
-@tool(description=STR_REPLACE_DESCRIPTION, parse_docstring=True)
+class StrReplaceInput(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    path: str = Field(..., description="The path of the file to replace the string in.")
+    old_string: str = Field(..., description="The old string to replace.")
+    new_string: str = Field(..., description="The new string to replace the old string with.")
+    description: str = Field(..., description="How this tool call will be useful.")
+    runtime: ToolRuntime
+
+@tool(description=STR_REPLACE_DESCRIPTION, parse_docstring=True, args_schema=StrReplaceInput)
 async def str_replace(
     path: str,
     old_string: str,
@@ -123,15 +149,15 @@ async def str_replace(
     description: str,
     runtime: ToolRuntime,
 ) -> Command:
-    """Replace a string in a file in the file system.
+    # """Replace a string in a file in the file system.
 
-    Args:
-        path: The path of the file to replace the string in.
-        old_string: The old string to replace.
-        new_string: The new string to replace the old string with.
-        description: The description of the file to replace the string in.
-        runtime: The runtime of the tool.
-    """
+    # Args:
+    #     path: The path of the file to replace the string in.
+    #     old_string: The old string to replace.
+    #     new_string: The new string to replace the old string with.
+    #     description: The description of the file to replace the string in.
+    #     runtime: The runtime of the tool.
+    # """
     try:
         msg = await str_replace_in_container_file(
             _session_id(runtime),
@@ -148,21 +174,28 @@ async def str_replace(
     return _file_tool_response(runtime, msg)
 
 
-@tool(description=CREATE_FILE_DESCRIPTION, parse_docstring=True)
+class CreateFileInput(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    path: str = Field(..., description="The path of the file to create.")
+    file_text: str = Field(..., description="The text to write to the file.")
+    description: str = Field(..., description="How this tool call will be useful.")
+    runtime: ToolRuntime
+
+@tool(description=CREATE_FILE_DESCRIPTION, parse_docstring=True, args_schema=CreateFileInput)
 async def create_file(
     path: str,
     file_text: str,
     description: str,
     runtime: ToolRuntime,
 ) -> Command:
-    """Create a file in the file system.
+    # """Create a file in the file system.
 
-    Args:
-        path: The path of the file to create.
-        file_text: The text to write to the file.
-        description: The description of the file to create.
-        runtime: The runtime of the tool.
-    """
+    # Args:
+    #     path: The path of the file to create.
+    #     file_text: The text to write to the file.
+    #     description: The description of the file to create.
+    #     runtime: The runtime of the tool.
+    # """
     try:
         msg = await create_container_file(_session_id(runtime), path, file_text)
     except ContainerFileSystemError as exc:
@@ -174,7 +207,15 @@ async def create_file(
     return _file_tool_response(runtime, msg)
 
 
-@tool(description=INSERT_DESCRIPTION, parse_docstring=True)
+class InsertInput(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    path: str = Field(..., description="The path of the file to insert the text into.")
+    insert_line: int = Field(..., description="The line to insert the text at.")
+    insert_text: str = Field(..., description="The text to insert.")
+    description: str = Field(..., description="How this tool call will be useful.")
+    runtime: ToolRuntime
+
+@tool(description=INSERT_DESCRIPTION, parse_docstring=True, args_schema=InsertInput)
 async def insert(
     path: str,
     insert_line: int,
@@ -182,15 +223,15 @@ async def insert(
     description: str,
     runtime: ToolRuntime,
 ) -> Command:
-    """Insert text into a file at a specific line.
+    # """Insert text into a file at a specific line.
 
-    Args:
-        path: The path of the file to insert the text into.
-        insert_line: The line to insert the text at.
-        insert_text: The text to insert.
-        description: The description of the file to insert the text into.
-        runtime: The runtime of the tool.
-    """
+    # Args:
+    #     path: The path of the file to insert the text into.
+    #     insert_line: The line to insert the text at.
+    #     insert_text: The text to insert.
+    #     description: The description of the file to insert the text into.
+    #     runtime: The runtime of the tool.
+    # """
     try:
         msg = await insert_in_container_file(
             _session_id(runtime),
@@ -207,19 +248,25 @@ async def insert(
     return _file_tool_response(runtime, msg)
 
 
-@tool(description=PRESENT_FILES_DESCRIPTION, parse_docstring=True)
+class PresentFilesInput(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    paths: list[str] = Field(..., description="The paths of the files to present.")
+    description: str = Field(..., description="How this tool call will be useful.")
+    runtime: ToolRuntime
+
+@tool(description=PRESENT_FILES_DESCRIPTION, parse_docstring=True, args_schema=PresentFilesInput)
 async def present_files(
     paths: list[str],
     description: str,
     runtime: ToolRuntime,
 ) -> Command:
-    """Present one or more files to the user.
+    # """Present one or more files to the user.
 
-    Args:
-        paths: The paths of the files to present.
-        description: The description of the file to present.
-        runtime: The runtime of the tool.
-    """
+    # Args:
+    #     paths: The paths of the files to present.
+    #     description: The description of the file to present.
+    #     runtime: The runtime of the tool.
+    # """
     try:
         msg, records = await present_container_files(_session_id(runtime), paths)
         get_stream_writer()({"kind": "files.presented", "files": records})

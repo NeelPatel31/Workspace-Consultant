@@ -128,7 +128,7 @@ class BashSession:
         container_dest = f"{self.paths.container_uploads()}/{dest_name}"
         await self.docker_client.run_exec(
             self.container_name,
-            f"chown dev:tuva {shlex.quote(container_dest)} && "
+            f"chown root:root {shlex.quote(container_dest)} && "
             f"chmod 644 {shlex.quote(container_dest)}",
             "root",
         )

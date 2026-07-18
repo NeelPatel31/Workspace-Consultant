@@ -140,7 +140,7 @@ Read `SKILL.md` **before** attempting the task. It contains critical guidance, l
 ## Workflow
 
 1. **Match**: When the user's request involves a domain covered by an installed skill (e.g., anything involving `.pdf` files → use the `pdf` skill), identify the skill.
-2. **Read**: Use `bash_tool` to `cat` the skill's `SKILL.md` and absorb its instructions.
+2. **Read**: Use `view_file` to view the skill's `SKILL.md` file with the pagination and absorb its instructions.
 3. **Follow**: Execute the task by following the patterns and guidance in `SKILL.md`. Use the recommended libraries, code snippets, and scripts it provides.
 4. **Reference**: If `SKILL.md` points you to supplementary docs or scripts for your specific sub-task, load those on demand.
 

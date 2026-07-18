@@ -12,3 +12,9 @@ class ReadStreamRequest(BaseModel):
     prompt_id: str
     block_ms: int = 100
     start_id: str = "0-0"
+
+class StreamEventsRequest(BaseModel):
+    session_id: str
+    prompt_id: str
+    block_ms: int = 100
+    start_id: str = "0-0"

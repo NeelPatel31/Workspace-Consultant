@@ -1,6 +1,7 @@
 from langchain_core.messages import ToolMessage
 from langchain.tools import ToolRuntime, tool
 from langgraph.types import Command
+from pydantic import BaseModel, Field, ConfigDict
 
 from app.utils import logger
 
@@ -29,7 +30,16 @@ def _todo_tool_response(
     return Command(update=update)
 
 
-@tool(description=WRITE_TODOS_DESCRIPTION, parse_docstring=True)
+class WriteTodosInput(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    todos: list[Todo] = Field(description="List of Todo items with content and status")
+    runtime: ToolRuntime
+
+class ReadTodosInput(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    runtime: ToolRuntime
+
+@tool(description=WRITE_TODOS_DESCRIPTION, parse_docstring=True, args_schema=WriteTodosInput)
 def write_todos(
     todos: list[Todo], runtime: ToolRuntime
 ) -> Command:
@@ -52,7 +62,7 @@ def write_todos(
         return _todo_tool_response(runtime, f"Error: {exc}", is_error=True)
 
 
-@tool(description=READ_TODOS_DESCRIPTION, parse_docstring=True)
+@tool(description=READ_TODOS_DESCRIPTION, parse_docstring=True, args_schema=ReadTodosInput)
 def read_todos(
     runtime: ToolRuntime
 ) -> Command:
