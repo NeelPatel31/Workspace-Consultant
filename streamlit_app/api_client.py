@@ -9,19 +9,13 @@ import httpx
 STREAM_BLOCK_MS = 1000
 
 
-def stream_graph(
+def start_graph(
     api_base: str,
     session_id: str,
     user_query: str,
     files: list[Any] | None = None,
-) -> Iterator[dict[str, Any]]:
-    """Send a message, then stream its events from the Redis-backed API.
-
-    Two-step flow:
-      1. POST /stream-graph -> returns the prompt_id for this message.
-      2. POST /stream-events (SSE) -> pulls the agent's events from Redis,
-         tracking last_id so a dropped connection can resume where it left off.
-    """
+) -> str:
+    """Start a graph run and return its Redis stream identifier."""
     base = api_base.rstrip("/")
 
     data = {"session_id": session_id, "user_query": user_query}
@@ -34,13 +28,21 @@ def stream_graph(
         multipart_files.append(("files", (name, BytesIO(raw), mime)))
 
     with httpx.Client(timeout=None) as client:
-        send_response = client.post(
-            f"{base}/stream-graph",
-            data=data,
-            files=multipart_files or None,
+        response = client.post(
+            f"{base}/stream-graph", data=data, files=multipart_files or None
         )
-        send_response.raise_for_status()
-        prompt_id = send_response.json()["prompt_id"]
+        response.raise_for_status()
+        return response.json()["prompt_id"]
+
+
+def iter_stream_events(
+    api_base: str,
+    session_id: str,
+    prompt_id: str,
+) -> Iterator[dict[str, Any]]:
+    """Read SSE packets for an already-started graph run."""
+    base = api_base.rstrip("/")
+    with httpx.Client(timeout=None) as client:
 
         last_id = "0-0"
         ended = False
@@ -69,3 +71,22 @@ def stream_graph(
                     if packet.get("event") == "stream.end":
                         ended = True
                         break
+
+
+def cancel_graph(api_base: str, session_id: str) -> dict[str, Any]:
+    """Request cancellation of the active generation for a session."""
+    with httpx.Client(timeout=None) as client:
+        response = client.post(f"{api_base.rstrip('/')}/thread-cancel/{session_id}")
+        response.raise_for_status()
+        return response.json()
+
+
+def stream_graph(
+    api_base: str,
+    session_id: str,
+    user_query: str,
+    files: list[Any] | None = None,
+) -> Iterator[dict[str, Any]]:
+    """Backward-compatible convenience wrapper for synchronous consumers."""
+    prompt_id = start_graph(api_base, session_id, user_query, files)
+    yield from iter_stream_events(api_base, session_id, prompt_id)

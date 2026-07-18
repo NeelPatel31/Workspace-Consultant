@@ -7,6 +7,8 @@ from app.utils import logger
 
 STREAM_PREFIX = "stream:"
 SESSION_PREFIX = "session:"
+PROGRESS_PREFIX = "progress:"
+THREAD_STATUS_PREFIX = "thread-status:"
 STREAM_TTL_SECONDS = 300
 DONE_TOKEN = "[DONE]"
 
@@ -46,9 +48,27 @@ async def redis_health() -> bool:
 def _stream_key(prompt_id: str) -> str:
     return f"{STREAM_PREFIX}{prompt_id}"
 
+def _thread_status_key(session_id: str) -> str:
+    return f"{THREAD_STATUS_PREFIX}{session_id}"
 
 def _session_key(session_id: str) -> str:
     return f"{SESSION_PREFIX}{session_id}"
+
+
+async def set_thread_status(session_id: str, status: str) -> None:
+    """Persist the current execution status for a LangGraph thread."""
+    if _redis is None:
+        raise RuntimeError("Redis is not initialized. Call connect_redis() first.")
+
+    await _redis.set(_thread_status_key(session_id), status, ex=STREAM_TTL_SECONDS)
+
+
+async def get_thread_status(session_id: str) -> str | None:
+    """Return the stored execution status, or ``None`` for an unknown thread."""
+    if _redis is None:
+        raise RuntimeError("Redis is not initialized. Call connect_redis() first.")
+
+    return await _redis.get(_thread_status_key(session_id))
 
 
 async def register_prompt(session_id: str, prompt_id: str) -> None:

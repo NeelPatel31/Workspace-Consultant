@@ -4,7 +4,13 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from app.container_handlers.session_paths import SessionPaths
-from app.apis.controllers.chat_operations import start_chat, stream_chat_events
+from app.apis.controllers.chat_operations import (
+    ActiveRunError,
+    cancel_chat,
+    get_chat_status,
+    start_chat,
+    stream_chat_events,
+)
 from app.apis.controllers.file_operations import InMemoryUpload
 from app.utils import logger
 from app.validation_models import StreamEventsRequest
@@ -36,6 +42,8 @@ async def stream_graph_endpoint(
         prompt_id = await start_chat(session_id, user_query, uploads)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ActiveRunError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
         logger.error("Failed to start chat: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -73,6 +81,38 @@ async def stream_events_endpoint(request: StreamEventsRequest):
             yield line
 
     return StreamingResponse(generate(), media_type="text/event-stream")
+
+
+@stream_router.get("/thread-status/{session_id}")
+async def thread_status(session_id: str):
+    status = await get_chat_status(session_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Generation not found")
+    return JSONResponse(content={"session_id": session_id, "status": status})
+
+
+@stream_router.post("/thread-cancel/{session_id}")
+async def cancel_thread(session_id: str):
+    try:
+        status, cancelled = await cancel_chat(session_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    if not cancelled:
+        return JSONResponse(
+            content={
+                "session_id": session_id,
+                "status": status,
+                "cancelled": False,
+                "message": "Generation is complete and cannot be stopped.",
+            }
+        )
+
+    return JSONResponse(
+        content={"session_id": session_id, "status": status, "cancelled": True}
+    )
 
 
 @stream_router.get("/files/download")

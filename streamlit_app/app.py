@@ -1,32 +1,26 @@
 import os
+import queue
 import sys
+import threading
 import uuid
 from pathlib import Path
 
-# Ensure the project root is importable when launched via `streamlit run`,
-# which only puts the script's own directory on sys.path.
-
 _PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
-print(f"Project root: {_PROJECT_ROOT}")
-breakpoint()
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-
 import streamlit as st
 
-from streamlit_app.api_client import stream_graph
+from streamlit_app.api_client import cancel_graph, iter_stream_events, start_graph
 from streamlit_app.render import (
     format_tool_result_event,
     render_ai_text,
-    render_ai_tool_call,
     render_chat_files,
     render_message,
-    render_tool_result,
-    render_user_message,
 )
 
 API_BASE = os.getenv("API_BASE", "http://localhost:4000")
+POLL_INTERVAL_SECONDS = 0.25
 
 
 def _init_state() -> None:
@@ -38,6 +32,8 @@ def _init_state() -> None:
         st.session_state.uploaded_documents = []
     if "shared_files" not in st.session_state:
         st.session_state.shared_files = []
+    if "active_run" not in st.session_state:
+        st.session_state.active_run = None
 
 
 def _new_session() -> None:
@@ -45,6 +41,126 @@ def _new_session() -> None:
     st.session_state.messages = []
     st.session_state.uploaded_documents = []
     st.session_state.shared_files = []
+    st.session_state.active_run = None
+
+
+def _consume_events(api_base: str, session_id: str, prompt_id: str, events: queue.Queue) -> None:
+    """Read blocking SSE in a worker; Streamlit state is only changed on its thread."""
+    try:
+        for packet in iter_stream_events(api_base, session_id, prompt_id):
+            events.put(packet)
+    except Exception as exc:
+        events.put({"event": "error", "data": {"message": str(exc)}})
+        events.put({"event": "stream.end", "data": {}})
+
+
+def _flush_ai_text(run: dict) -> None:
+    text = run["ai_text_buffer"]
+    if text:
+        run["turn_messages"].append({"type": "ai_text", "content": text})
+        run["ai_text_buffer"] = ""
+
+
+def _apply_packet(run: dict, packet: dict) -> bool:
+    """Apply an SSE packet. Returns True when the stream has ended."""
+    event = packet.get("event")
+    data = packet.get("data", {})
+
+    if event == "upload.complete":
+        for file in data.get("files", []):
+            if file not in st.session_state.uploaded_documents:
+                st.session_state.uploaded_documents.append(file)
+        if run["user_message"]["files"]:
+            run["user_message"]["files"] = data.get("files", run["user_message"]["files"])
+    elif event == "user.message":
+        run["user_message"]["text"] = data.get("text", run["user_message"]["text"])
+        run["user_message"]["files"] = data.get("files", [])
+    elif event == "ai.tool_call":
+        _flush_ai_text(run)
+        run["turn_messages"].append(
+            {"type": "ai_tool_call", "text": data.get("text"), "tool_calls": data.get("tool_calls", [])}
+        )
+    elif event == "tool.result":
+        _flush_ai_text(run)
+        run["turn_messages"].append(format_tool_result_event(data))
+    elif event == "ai.token":
+        run["ai_text_buffer"] += data.get("text", "")
+    elif event == "files.presented":
+        for file in data.get("files", []):
+            if file not in st.session_state.shared_files:
+                st.session_state.shared_files.append(file)
+    elif event == "error":
+        run["error"] = data.get("message", "Unknown error")
+    elif event == "stream.end":
+        _flush_ai_text(run)
+        return True
+    return False
+
+
+@st.fragment(run_every=POLL_INTERVAL_SECONDS)
+def _render_active_run() -> None:
+    run = st.session_state.active_run
+    if run is None:
+        return
+
+    ended = False
+    while True:
+        try:
+            packet = run["events"].get_nowait()
+        except queue.Empty:
+            break
+        ended = _apply_packet(run, packet) or ended
+
+    with st.chat_message("assistant"):
+        if run["error"]:
+            st.error(run["error"])
+
+        if not ended and not run["cancel_requested"]:
+            if st.button("End", key=f"end-{run['prompt_id']}"):
+                try:
+                    cancel_graph(API_BASE, st.session_state.session_id)
+                    run["cancel_requested"] = True
+                except Exception as exc:
+                    st.error(f"Could not stop generation: {exc}")
+        elif run["cancel_requested"]:
+            st.caption("Stopping generation…")
+
+        for message in run["turn_messages"]:
+            render_message(message)
+        if run["ai_text_buffer"]:
+            render_ai_text(run["ai_text_buffer"])
+
+    if ended:
+        st.session_state.messages.extend(run["turn_messages"])
+        st.session_state.active_run = None
+        st.rerun()
+
+
+def _start_run(user_text: str, attached_files: list) -> None:
+    user_message = {
+        "type": "user",
+        "text": user_text,
+        "files": [{"file_name": f.name, "host_path": "", "container_path": ""} for f in attached_files],
+    }
+    prompt_id = start_graph(API_BASE, st.session_state.session_id, user_text, attached_files)
+    events: queue.Queue = queue.Queue()
+    worker = threading.Thread(
+        target=_consume_events,
+        args=(API_BASE, st.session_state.session_id, prompt_id, events),
+        daemon=True,
+    )
+    st.session_state.messages.append(user_message)
+    st.session_state.active_run = {
+        "prompt_id": prompt_id,
+        "events": events,
+        "worker": worker,
+        "user_message": user_message,
+        "turn_messages": [],
+        "ai_text_buffer": "",
+        "error": None,
+        "cancel_requested": False,
+    }
+    worker.start()
 
 
 def main() -> None:
@@ -56,12 +172,11 @@ def main() -> None:
         st.title("Workspace AI")
         st.caption(f"Session ID: {st.session_state.session_id}")
     with col_action:
-        if st.button("New Session", use_container_width=True):
+        if st.button("New Session", use_container_width=True, disabled=st.session_state.active_run is not None):
             _new_session()
             st.rerun()
 
     with st.sidebar:
-        # with st.expander("Chat Files", expanded=True):
         st.header("Chat Files")
         render_chat_files(
             st.session_state.uploaded_documents,
@@ -75,115 +190,26 @@ def main() -> None:
         with st.chat_message(role):
             render_message(message)
 
+    active = st.session_state.active_run
     prompt = st.chat_input(
         "Message Workspace AI",
         accept_file="multiple",
         file_type=None,
+        disabled=active is not None,
     )
 
-    if not prompt:
-        return
+    if prompt:
+        user_text = prompt.text or ""
+        attached_files = list(prompt.files or [])
+        if user_text.strip() or attached_files:
+            try:
+                _start_run(user_text, attached_files)
+                st.rerun()
+            except Exception as exc:
+                st.error(str(exc))
 
-    user_text = prompt.text or ""
-    attached_files = list(prompt.files or [])
-    if not user_text.strip() and not attached_files:
-        return
-
-    user_message = {
-        "type": "user",
-        "text": user_text,
-        "files": [
-            {"file_name": f.name, "host_path": "", "container_path": ""}
-            for f in attached_files
-        ],
-    }
-    st.session_state.messages.append(user_message)
-
-    with st.chat_message("user"):
-        render_user_message(user_text, user_message["files"])
-
-    turn_messages: list[dict] = []
-    ai_text_buffer = ""
-
-    with st.chat_message("assistant"):
-        committed = st.container()
-        streaming_tail = st.empty()
-
-        def flush_ai_text() -> None:
-            nonlocal ai_text_buffer
-            if not ai_text_buffer:
-                return
-            msg = {"type": "ai_text", "content": ai_text_buffer}
-            turn_messages.append(msg)
-            ai_text_buffer = ""
-            streaming_tail.empty()
-            with committed:
-                render_ai_text(msg["content"])
-
-        try:
-            for packet in stream_graph(
-                API_BASE,
-                st.session_state.session_id,
-                user_text,
-                attached_files,
-            ):
-                event = packet.get("event")
-                data = packet.get("data", {})
-
-                if event == "upload.complete":
-                    for file in data.get("files", []):
-                        if file not in st.session_state.uploaded_documents:
-                            st.session_state.uploaded_documents.append(file)
-                    if user_message["files"]:
-                        user_message["files"] = data.get("files", user_message["files"])
-
-                elif event == "user.message":
-                    user_message["text"] = data.get("text", user_text)
-                    user_message["files"] = data.get("files", [])
-
-                elif event == "ai.tool_call":
-                    flush_ai_text()
-
-                    msg = {
-                        "type": "ai_tool_call",
-                        "text": data.get("text"),
-                        "tool_calls": data.get("tool_calls", []),
-                    }
-                    turn_messages.append(msg)
-                    with committed:
-                        render_ai_tool_call(msg["text"], msg["tool_calls"])
-
-                elif event == "tool.result":
-                    flush_ai_text()
-
-                    msg = format_tool_result_event(data)
-                    turn_messages.append(msg)
-                    with committed:
-                        render_tool_result(msg)
-
-                elif event == "ai.token":
-                    ai_text_buffer += data.get("text", "")
-                    streaming_tail.markdown(ai_text_buffer)
-
-                elif event == "files.presented":
-                    for file in data.get("files", []):
-                        if file not in st.session_state.shared_files:
-                            st.session_state.shared_files.append(file)
-
-                elif event == "error":
-                    st.error(data.get("message", "Unknown error"))
-
-                elif event == "stream.end":
-                    break
-
-        except Exception as exc:
-            st.error(str(exc))
-
-        if ai_text_buffer:
-            turn_messages.append({"type": "ai_text", "content": ai_text_buffer})
-
-    st.session_state.messages.extend(turn_messages)
-    st.rerun()
+    if st.session_state.active_run is not None:
+        _render_active_run()
 
 
 if __name__ == "__main__":

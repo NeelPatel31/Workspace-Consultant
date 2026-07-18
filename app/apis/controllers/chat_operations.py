@@ -1,24 +1,37 @@
 import asyncio
+import contextlib
 import json
 import uuid
 from collections.abc import AsyncGenerator
 
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 
 from app.agent_registry import get_deep_agent
 from app.container_handlers.constants import AI_TOKEN_BATCH_SIZE
 from app.apis.controllers.file_operations import InMemoryUpload, upload_session_files
 from app.utils import (
     add_token,
+    get_thread_status,
     logger,
     mark_done,
     prompt_belongs_to_session,
     read_stream,
     register_prompt,
+    set_thread_status,
 )
 
 # Strong references to in-flight agent tasks so they are not garbage collected.
 _background_tasks: set[asyncio.Task] = set()
+_active_agent_tasks: dict[str, asyncio.Task] = {}
+_active_prompt_ids: dict[str, str] = {}
+_starting_sessions: set[str] = set()
+_started_agent_sessions: set[str] = set()
+
+USER_CANCELLED_TOOL_MESSAGE = "Execution cancelled by user."
+
+
+class ActiveRunError(RuntimeError):
+    """Raised when a session already owns a running agent task."""
 
 
 def build_agent_query(user_query: str, uploaded_files: list[dict]) -> str:
@@ -106,31 +119,150 @@ async def start_chat(
     if not user_query.strip() and not uploads:
         raise ValueError("Either user_query or uploaded_files must be provided")
 
-    uploaded_records = await upload_session_files(session_id, uploads)
-    query = build_agent_query(user_query, uploaded_records)
+    if session_id in _starting_sessions or await get_thread_status(session_id) == "running":
+        raise ActiveRunError(f"A generation is already running for session '{session_id}'")
 
-    prompt_id = str(uuid.uuid4())
-    await register_prompt(session_id, prompt_id)
+    _starting_sessions.add(session_id)
+    try:
+        uploaded_records = await upload_session_files(session_id, uploads)
+        query = build_agent_query(user_query, uploaded_records)
 
-    await _push(prompt_id, "upload.complete", {"files": uploaded_records})
-    await _push(prompt_id, "user.message", {"text": user_query, "files": uploaded_records})
+        prompt_id = str(uuid.uuid4())
+        await register_prompt(session_id, prompt_id)
+        await set_thread_status(session_id, "running")
 
-    task = asyncio.create_task(_run_agent(prompt_id, session_id, query))
-    _background_tasks.add(task)
-    task.add_done_callback(_background_tasks.discard)
+        await _push(prompt_id, "upload.complete", {"files": uploaded_records})
+        await _push(prompt_id, "user.message", {"text": user_query, "files": uploaded_records})
 
-    return prompt_id
+        task = asyncio.create_task(_run_agent(prompt_id, session_id, query))
+        _background_tasks.add(task)
+        task.add_done_callback(_background_tasks.discard)
+        _active_agent_tasks[session_id] = task
+        _active_prompt_ids[session_id] = prompt_id
+
+        def _remove_active_task(completed_task: asyncio.Task) -> None:
+            if _active_agent_tasks.get(session_id) is completed_task:
+                _active_agent_tasks.pop(session_id, None)
+                _active_prompt_ids.pop(session_id, None)
+
+        task.add_done_callback(_remove_active_task)
+        return prompt_id
+    finally:
+        _starting_sessions.discard(session_id)
+
+
+async def get_chat_status(session_id: str) -> str | None:
+    """Return the Redis-backed status for a chat session."""
+    return await get_thread_status(session_id)
+
+
+async def cancel_chat(session_id: str) -> tuple[str, bool]:
+    """Cancel the active task for a session, if one is still running."""
+    status = await get_thread_status(session_id)
+    if status is None:
+        raise LookupError(f"No generation was found for session '{session_id}'")
+    if status != "running":
+        return status, False
+
+    task = _active_agent_tasks.get(session_id)
+    if task is None:
+        # A running Redis marker without a local task cannot be safely cancelled.
+        # This should only occur after an in-process restart.
+        raise RuntimeError(f"The active generation for session '{session_id}' is unavailable")
+
+    task_had_started = session_id in _started_agent_sessions
+    prompt_id = _active_prompt_ids.get(session_id)
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
+    if not task_had_started:
+        # A task can be cancelled before asyncio ever enters its coroutine, in
+        # which case _run_agent cannot emit the normal terminal stream events.
+        if prompt_id is not None:
+            await _push(prompt_id, "stream.end", {})
+            await mark_done(prompt_id)
+        await set_thread_status(session_id, "complete")
+
+    return (await get_thread_status(session_id)) or "complete", True
+
+
+async def _repair_cancelled_tool_calls(agent, config: dict) -> None:
+    """Answer every dangling tool call with a cancellation ``ToolMessage``.
+
+    When a run is cancelled mid-flight the checkpointed state can contain an
+    ``AIMessage`` whose ``tool_calls`` were never answered (the tool node was
+    interrupted before writing its ``ToolMessage``). If left unanswered, the
+    next request fails because providers require each ``tool_call_id`` to be
+    followed by a matching tool result.
+
+    The synthetic tool results are written as the ``tools`` node. This is
+    important: ``aupdate_state`` re-runs the graph's outgoing edge for the node
+    the update is attributed to. Letting it default (the ``model`` node) makes
+    the model→tools edge resolve to the ``before_model`` loop entry once the
+    tool calls are answered, which is not a valid destination of that edge and
+    raises ``KeyError``. The ``tools`` node's edge legitimately routes back to
+    the loop entry, so the update applies cleanly.
+    """
+    snapshot = await agent.aget_state(config)
+    messages = snapshot.values.get("messages", [])
+    if not messages:
+        return
+
+    answered_tool_call_ids = {
+        message.tool_call_id
+        for message in messages
+        if isinstance(message, ToolMessage) and message.tool_call_id
+    }
+
+    # Only the most recent AIMessage can legitimately have unanswered tool
+    # calls; answering an earlier one would append the results out of order.
+    last_ai_message = next(
+        (message for message in reversed(messages) if isinstance(message, AIMessage)),
+        None,
+    )
+    if last_ai_message is None:
+        return
+
+    missing_messages: list[ToolMessage] = []
+    for tool_call in last_ai_message.tool_calls:
+        tool_call_id = tool_call.get("id")
+        if not tool_call_id or tool_call_id in answered_tool_call_ids:
+            continue
+        missing_messages.append(
+            ToolMessage(
+                content=USER_CANCELLED_TOOL_MESSAGE,
+                tool_call_id=tool_call_id,
+                name=tool_call.get("name"),
+            )
+        )
+        answered_tool_call_ids.add(tool_call_id)
+
+    if missing_messages:
+        logger.info(f"Repairing cancelled tool calls for session '{config['configurable']['thread_id']}' with messages: {len(missing_messages)}")
+        await agent.aupdate_state(config, {"messages": missing_messages}, as_node="tools")
 
 
 async def _run_agent(prompt_id: str, session_id: str, query: str) -> None:
     """Stream the agent's response into the Redis stream for ``prompt_id``."""
+    _started_agent_sessions.add(session_id)
+    agent = None
+    stream = None
+    cancelled = False
+    config = {"configurable": {"thread_id": session_id}}
     try:
         agent = await get_deep_agent()
-        config = {
-            "configurable": {
-                "thread_id": session_id
-            }
-        }
+
+        # Defensive repair: a previously cancelled/crashed run may have left an
+        # AIMessage with unanswered tool calls in this thread's checkpoint.
+        # Providers reject any history where a tool call lacks a tool result, so
+        # sanitize before we send this thread's messages to the model. This runs
+        # in a clean (non-cancelled) context and is the primary guarantee that a
+        # new request is always accepted.
+        await _repair_cancelled_tool_calls(agent, config)
+
         hm = HumanMessage(content=query)
         logger.debug(hm.pretty_repr())
         input_state = {"messages": [hm]}
@@ -142,11 +274,12 @@ async def _run_agent(prompt_id: str, session_id: str, query: str) -> None:
             if batched:
                 await _push(prompt_id, "ai.token", {"text": batched})
 
-        async for chunk in agent.astream(
+        stream = agent.astream(
             input_state,
             config=config,
             stream_mode=["messages", "updates", "custom"],
-        ):
+        )
+        async for chunk in stream:
             chunk_type = chunk[0]
             chunk_data = chunk[1]
 
@@ -182,13 +315,37 @@ async def _run_agent(prompt_id: str, session_id: str, query: str) -> None:
 
         await _flush_token_batch()
 
+        await set_thread_status(session_id, "complete")
         await _push(prompt_id, "stream.end", {})
 
+    except asyncio.CancelledError:
+        cancelled = True
+        logger.info("Cancelling stream for session '%s'", session_id)
+        raise
     except Exception as exc:
         logger.error("Stream error: %s", exc)
+        await set_thread_status(session_id, "error")
         await _push(prompt_id, "error", {"message": str(exc)})
         await _push(prompt_id, "stream.end", {})
     finally:
+        # Tear the pregel stream down fully before repairing. Otherwise its own
+        # teardown checkpoint write can land *after* the repair and clobber the
+        # injected tool results, leaving the thread unusable for the next turn.
+        if stream is not None:
+            with contextlib.suppress(Exception):
+                await stream.aclose()
+
+        if cancelled and agent is not None:
+            try:
+                await _repair_cancelled_tool_calls(agent, config)
+            except Exception:
+                logger.exception(
+                    "Failed to repair cancelled tool calls for session '%s'", session_id
+                )
+            await set_thread_status(session_id, "complete")
+            await _push(prompt_id, "stream.end", {})
+
+        _started_agent_sessions.discard(session_id)
         await mark_done(prompt_id)
 
 
