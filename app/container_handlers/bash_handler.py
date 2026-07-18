@@ -16,10 +16,8 @@ from .constants import (
     BASH_SENTINEL,
     COMMAND_TIMEOUT_SEC,
     CONTAINER_AGENT_USER,
-    CONTAINER_ROOT_USER,
     CONTAINER_DEFAULT_SKILLS,
     CONTAINER_NAME,
-    HOST_SYNCED_SESSION_SUBDIRS,
     LOG_OUTPUT_PREVIEW_CHARS,
     OUTPUT_MAX_LINES,
     SESSION_ROOT,
@@ -55,8 +53,6 @@ class BashSession:
     def validate_command(self, command: str) -> tuple[bool, str | None]:
         return self.validator.validate(
             command,
-            self.paths.session_root,
-            self.paths.session_id,
             current_cwd=self._current_cwd,
             virtual_root=self.paths.virtual_root,
         )
@@ -125,19 +121,9 @@ class BashSession:
         host_dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(host_src, host_dest)
 
-        # Bind mount makes the host file visible in the container; fix ownership.
-        container_dest = f"{self.paths.container_uploads()}/{dest_name}"
-        await self.docker_client.run_exec(
-            self.container_name,
-            f"chown root:root {shlex.quote(container_dest)} && "
-            f"chmod 774 {shlex.quote(container_dest)}",
-            CONTAINER_ROOT_USER,
-        )
-
-        return (
-            f"Uploaded to host:{host_dest} and "
-            f"container:{container_dest}"
-        )
+        # The bind mount makes the host file immediately visible in the
+        # container; the agent reads it through the uploads dir's r-x bits.
+        return f"Uploaded to {host_dest}"
 
     async def download(self, relative_path: str) -> bytes:
         path = self.paths.resolve_host_path(relative_path)
@@ -233,7 +219,6 @@ class BashSession:
                 f"File already exists: {container_path}"
             )
 
-        self._mirror_to_host_if_synced(container_path, content)
         await self._write_container_content(container_path, content, mkdir_parents=True)
 
     async def write_container_file(self, container_path: str, content: str) -> None:
@@ -241,7 +226,6 @@ class BashSession:
         if not await self.is_file(container_path):
             raise ContainerFileSystemError(f"File not found: {container_path}")
 
-        self._mirror_to_host_if_synced(container_path, content)
         await self._write_container_content(container_path, content)
 
     async def _run_file_exec(self, script: str) -> ExecResult:
@@ -256,36 +240,11 @@ class BashSession:
                 f"Operation timed out after {COMMAND_TIMEOUT_SEC} seconds"
             ) from exc
 
-    def _should_mirror_to_host(self, container_path: str) -> bool:
-        relative = self._container_path_to_relative(container_path)
-        if not relative:
-            return False
-        return relative.split("/")[0] in HOST_SYNCED_SESSION_SUBDIRS
-
-    def _mirror_to_host_if_synced(self, container_path: str, content: str) -> None:
-        if not self._should_mirror_to_host(container_path):
-            return
-        relative = self._container_path_to_relative(container_path)
-        host_path = self.paths.resolve_host_path(relative)
-        host_path.parent.mkdir(parents=True, exist_ok=True)
-        host_path.write_text(content, encoding="utf-8")
-
     def _container_path_to_relative(self, container_path: str) -> str:
-        skills_root = CONTAINER_DEFAULT_SKILLS.rstrip("/")
-        normalized = container_path.rstrip("/")
-        if normalized == skills_root or normalized.startswith(f"{skills_root}/"):
-            skills_rel = normalized[len(skills_root) :].lstrip("/")
-            return f"skills/{skills_rel}" if skills_rel else "skills"
-
-        root = self.paths.container_root.rstrip("/")
-        if normalized == root:
-            return ""
-        prefix = f"{root}/"
-        if not normalized.startswith(prefix):
-            raise ContainerFileSystemError(
-                f"Path '{container_path}' is outside session directory"
-            )
-        return normalized[len(prefix) :]
+        try:
+            return self.paths.container_to_relative(container_path)
+        except ValueError as exc:
+            raise ContainerFileSystemError(str(exc)) from exc
 
     async def _write_container_content(
         self,

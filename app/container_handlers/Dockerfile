@@ -50,10 +50,10 @@ RUN pip install --no-cache-dir \
 RUN groupadd --gid ${AGENT_UID} ${AGENT} \
     && useradd --create-home --uid ${AGENT_UID} --gid ${AGENT_UID} --shell /bin/bash ${AGENT}
 
-RUN mkdir -p /sandbox_data/sessions && \
-    chown -R root:root /sandbox_data/sessions && \
-    chmod -R 775 /sandbox_data/sessions
-
+# /sandbox_data is a runtime bind mount (see docker-compose.yml); any dirs or
+# permissions set here would be masked by the mount, so per-session dirs are
+# created on the host and their ownership/mode is fixed at runtime by
+# docker_client.provision_session.
 WORKDIR /sandbox_data
 
 USER ${AGENT}

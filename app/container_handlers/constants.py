@@ -20,9 +20,6 @@ CONTAINER_DEFAULT_SKILLS = f"{CONTAINER_SANDBOX_DATA_ROOT}/default_skills"
 VIRTUAL_WORKSPACE = "/workspace"
 VIRTUAL_SCRATCHPAD = f"{VIRTUAL_WORKSPACE}/scratchpad"
 
-# Backward-compatible alias used by older call sites / tests
-HOST_SESSIONS_ROOT = SESSION_ROOT
-
 # Per-session subdirectories (under sessions/<id>/)
 SESSION_SUBDIRS = ("uploads", "output", "scratchpad")
 
@@ -31,9 +28,6 @@ WORKSPACE_TOP_LEVELS = (*SESSION_SUBDIRS, "skills")
 
 # Agent-writable subdirectories under each session
 WRITABLE_SESSION_SUBDIRS = ("output", "scratchpad")
-
-# Session subdirectories mirrored to the host filesystem (also bind-mounted)
-HOST_SYNCED_SESSION_SUBDIRS = ("uploads", "output")
 
 # Command execution
 COMMAND_TIMEOUT_SEC = 90
@@ -97,7 +91,3 @@ LOG_OUTPUT_PREVIEW_CHARS = 300
 
 # SSE streaming: number of AI message chunks to batch before sending to the client
 AI_TOKEN_BATCH_SIZE = 5
-
-# Agent-facing skills path (bwrap virtual); host copy is DEFAULT_SKILLS_DIR
-SKILL_DIR = Path(f"{VIRTUAL_WORKSPACE}/skills")
-LOCAL_SKILLS_DIR = DEFAULT_SKILLS_DIR

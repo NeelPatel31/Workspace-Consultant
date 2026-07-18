@@ -6,9 +6,6 @@ from pathlib import Path
 from .constants import (
     BLOCKED_COMMANDS,
     BLOCKED_COMMAND_PATTERNS,
-    CONTAINER_SANDBOX_DATA_ROOT,
-    CONTAINER_SESSIONS_ROOT,
-    SESSION_ROOT,
     VIRTUAL_SCRATCHPAD,
     VIRTUAL_WORKSPACE,
     WORKSPACE_TOP_LEVELS,
@@ -22,13 +19,10 @@ class CommandValidator:
 
     _ABSOLUTE_PATH_RE = re.compile(r"/(?:[\w.\-]+/)*[\w.\-]+")
     _STRING_LITERAL_RE = re.compile(r"""['"]([^'"]+)['"]""")
-    _SANDBOX_DATA_PATH_RE = re.compile(r"(?:^|[\s'\"])sandbox_data/")
 
     def validate(
         self,
         command: str,
-        session_root: Path,
-        session_id: str | None = None,
         current_cwd: str | None = None,
         virtual_root: str = VIRTUAL_WORKSPACE,
     ) -> tuple[bool, str | None]:
@@ -36,7 +30,6 @@ class CommandValidator:
         if not command:
             return False, "Empty command"
 
-        session_root_str = str(session_root.resolve())
         cwd = current_cwd or VIRTUAL_SCRATCHPAD
 
         blocked_reason = self._check_blocked_commands(command)
@@ -47,10 +40,6 @@ class CommandValidator:
         if pattern_reason:
             return False, pattern_reason
 
-        host_leak_reason = self._check_host_path_leaks(command, session_root_str)
-        if host_leak_reason:
-            return False, host_leak_reason
-
         path_reason = self._check_paths(command, cwd, virtual_root)
         if path_reason:
             return False, path_reason
@@ -58,14 +47,6 @@ class CommandValidator:
         cd_reason = self._check_cd(command, cwd, virtual_root)
         if cd_reason:
             return False, cd_reason
-
-        if session_id is not None:
-            other_session_re = re.compile(
-                rf"{re.escape(CONTAINER_SESSIONS_ROOT)}/"
-                rf"(?!{re.escape(session_id)}(?:/|$))"
-            )
-            if other_session_re.search(command):
-                return False, "Command references another session directory"
 
         return True, None
 
@@ -137,18 +118,6 @@ class CommandValidator:
             if re.search(pattern, command):
                 logger.warning(f"Command matches blocked pattern: {pattern}")
                 return reason
-        return None
-
-    def _check_host_path_leaks(self, command: str, session_root_str: str) -> str | None:
-        sessions_root_str = str(SESSION_ROOT.resolve())
-        if session_root_str in command:
-            return "Command references host session path"
-        if sessions_root_str in command:
-            return "Command references host sessions directory"
-        if self._SANDBOX_DATA_PATH_RE.search(command):
-            return "Command references host sandbox data path"
-        if CONTAINER_SANDBOX_DATA_ROOT in command or CONTAINER_SESSIONS_ROOT in command:
-            return "Command references physical sandbox data path"
         return None
 
     def _extract_absolute_paths(self, command: str) -> list[str]:

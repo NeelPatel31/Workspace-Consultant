@@ -37,13 +37,12 @@ class DockerExecClient:
         )
 
     async def provision_session(self, container: str, container_path: str) -> None:
-        """Create session dirs as dev, then apply ownership and mode bits as root."""
-        creation_script = (
-            f"mkdir -p {container_path}/uploads "
-            f"{container_path}/output {container_path}/scratchpad"
-        )
-        await self._run_exec(container, creation_script, CONTAINER_ROOT, f"create {container_path}")
+        """Apply ownership and mode bits as root.
 
+        The session directories themselves are created on the host by the
+        manager; the bind mount makes them visible here, so this only needs to
+        fix ownership/mode so the agent can read uploads and write output.
+        """
         permission_script = (
             f"chmod -R 775 {container_path} && "
             f"chmod -R 775 {container_path}/uploads && "
@@ -98,38 +97,6 @@ class DockerExecClient:
     async def remove_session(self, container: str, container_path: str) -> None:
         script = f"rm -rf {container_path}"
         await self._run_exec(container, script, CONTAINER_ROOT, f"remove {container_path}")
-
-    async def copy_to_container(
-        self, container: str, host_path: Path, container_path: str
-    ) -> None:
-        """Upload a file as dev (write access to uploads/)."""
-        dest = f"{container}:{container_path}"
-        process = await asyncio.create_subprocess_exec(
-            "docker",
-            "cp",
-            str(host_path),
-            dest,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        try:
-            _, stderr_bytes = await asyncio.wait_for(
-                process.communicate(),
-                timeout=_cap_timeout(None),
-            )
-        except asyncio.TimeoutError:
-            await self.terminate(process)
-            raise RuntimeError(f"Timed out copying {host_path} to {dest}") from None
-        if (process.returncode or 0) != 0:
-            raise RuntimeError(
-                f"Failed to copy {host_path} to {dest}: {stderr_bytes.decode().strip()}"
-            )
-        await self._run_exec(
-            container,
-            f"chown {CONTAINER_ROOT}:{CONTAINER_AGENT_USER} {container_path} && chmod 744 {container_path}",
-            CONTAINER_ROOT,
-            f"set permissions on {container_path}",
-        )
 
     async def copy_from_container(
         self, container: str, container_path: str, host_path: Path
