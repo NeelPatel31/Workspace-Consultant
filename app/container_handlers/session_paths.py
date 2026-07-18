@@ -31,10 +31,10 @@ class SessionPaths:
     Virtual:   /workspace/{uploads,output,scratchpad,skills}
     """
 
-    session_id: str
-    session_root: Path
-    container_root: str
-    virtual_root: str
+    session_id: str # session_id is the id of the session
+    session_root: Path # session_root is the root of the session directory on the host
+    container_root: str # container_root is the root of the container directory on the container
+    virtual_root: str # virtual_root AKA workspace/
 
     @classmethod
     def create(
@@ -96,7 +96,11 @@ class SessionPaths:
         return f"{self.virtual_root}/uploads"
 
     def resolve_host_path(self, relative_path: str) -> Path:
-        """Resolve a path relative to session root; raises ValueError on escape."""
+        """Resolve a path relative to session root; raises ValueError on escape.
+
+        Example:
+        "uploads/foo.txt" -> project_root/sandbox_data/sessions/123/uploads/foo.txt
+        """
         candidate = (self.session_root / relative_path).resolve()
         session_root = self.session_root.resolve()
         try:
@@ -108,7 +112,12 @@ class SessionPaths:
         return candidate
 
     def virtual_to_host_path(self, virtual_path: str) -> Path:
-        """Map a sandbox path like /workspace/uploads/foo to a host Path."""
+        """Map a sandbox path like /workspace/uploads/foo to a host Path.
+
+        Example:
+        /workspace/skills/foo.py -> /sandbox_data/default_skills/foo.py
+        /workspace/uploads/foo.txt -> /sandbox_data/sessions/123/uploads/foo.txt
+        """
         rel = self._relative_under_virtual(virtual_path)
         if rel == "skills" or rel.startswith("skills/"):
             if not DEFAULT_SKILLS_DIR.is_dir():
@@ -118,7 +127,12 @@ class SessionPaths:
         return self.resolve_host_path(rel)
 
     def virtual_to_container_path(self, virtual_path: str) -> str:
-        """Map /workspace/... to the physical container path for docker exec."""
+        """Map /workspace/... to the physical container path for docker exec.
+
+        Example:
+        /workspace/skills/foo.py -> /sandbox_data/default_skills/foo.py
+        /workspace/uploads/foo.txt -> /sandbox_data/sessions/123/uploads/foo.txt
+        """
         rel = self._relative_under_virtual(virtual_path)
         if rel == "skills" or rel.startswith("skills/"):
             skills_rel = rel[len("skills") :].lstrip("/")
@@ -130,7 +144,12 @@ class SessionPaths:
         return self.container_root
 
     def container_to_virtual_path(self, container_path: str) -> str:
-        """Map a physical container path back to the agent-facing virtual path."""
+        """Map a physical container path back to the agent-facing virtual path.
+
+        Example:
+        /sandbox_data/default_skills/foo.py -> /workspace/skills/foo.py
+        /sandbox_data/sessions/123/uploads/foo.txt -> /workspace/uploads/foo.txt
+        """
         normalized = posixpath.normpath(container_path.rstrip("/"))
         skills_root = CONTAINER_DEFAULT_SKILLS.rstrip("/")
         if normalized == skills_root or normalized.startswith(f"{skills_root}/"):
@@ -152,6 +171,12 @@ class SessionPaths:
         return f"{self.virtual_root}/{normalized[len(prefix):]}"
 
     def _relative_under_virtual(self, virtual_path: str) -> str:
+        """Ensure a path is relative to the workspace root.
+        
+        Example:
+        /workspace/skills/foo.py -> skills/foo.py
+        /workspace/uploads/foo.txt -> uploads/foo.txt
+        """
         workspace = self.virtual_root
         normalized = posixpath.normpath(virtual_path.rstrip("/"))
         if normalized != workspace and not normalized.startswith(f"{workspace}/"):

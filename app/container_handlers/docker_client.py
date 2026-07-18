@@ -126,7 +126,7 @@ class DockerExecClient:
             )
         await self._run_exec(
             container,
-            f"chown {CONTAINER_ROOT}:{CONTAINER_AGENT_USER} {container_path} && chmod 644 {container_path}",
+            f"chown {CONTAINER_ROOT}:{CONTAINER_AGENT_USER} {container_path} && chmod 744 {container_path}",
             CONTAINER_ROOT,
             f"set permissions on {container_path}",
         )

@@ -16,6 +16,7 @@ from .constants import (
     BASH_SENTINEL,
     COMMAND_TIMEOUT_SEC,
     CONTAINER_AGENT_USER,
+    CONTAINER_ROOT_USER,
     CONTAINER_DEFAULT_SKILLS,
     CONTAINER_NAME,
     HOST_SYNCED_SESSION_SUBDIRS,
@@ -129,8 +130,8 @@ class BashSession:
         await self.docker_client.run_exec(
             self.container_name,
             f"chown root:root {shlex.quote(container_dest)} && "
-            f"chmod 644 {shlex.quote(container_dest)}",
-            "root",
+            f"chmod 774 {shlex.quote(container_dest)}",
+            CONTAINER_ROOT_USER,
         )
 
         return (
