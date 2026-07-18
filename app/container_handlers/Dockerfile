@@ -2,8 +2,6 @@ FROM python:3.12-slim
 
 ARG AGENT=agent
 ARG AGENT_UID=1000
-ARG CODE=dev
-ARG CODE_UID=1001
 
 # Install common Linux tools
 RUN apt-get update && apt-get install -y \
@@ -24,6 +22,7 @@ RUN apt-get update && apt-get install -y \
     file \
     poppler-utils \
     bubblewrap \
+    gosu \
     && rm -rf /var/lib/apt/lists/*
 
 # Common Python packages useful for AI agents
@@ -50,28 +49,21 @@ RUN pip install --no-cache-dir \
     networkx python-magic
 
 RUN groupadd --gid ${AGENT_UID} ${AGENT} \
-    && useradd --create-home --uid ${AGENT_UID} --gid ${AGENT_UID} --shell /bin/bash ${AGENT} \
-    && groupadd --gid ${CODE_UID} ${CODE} \
-    && useradd --create-home --uid ${CODE_UID} --gid ${CODE_UID} --shell /bin/bash ${CODE}
+    && useradd --create-home --uid ${AGENT_UID} --gid ${AGENT_UID} --shell /bin/bash ${AGENT}
 
-RUN mkdir -p /sandbox_data/sessions /sandbox_data/default_skills
+# Passed to the entrypoint so it knows which user to drop to.
+ENV AGENT_USER=${AGENT}
+
+# NOTE: /sandbox_data is a bind mount at runtime, so its ownership/permissions
+# come from the host and CANNOT be usefully set here. The entrypoint (running as
+# root) fixes the shared tree's access on container start, then drops to ${AGENT}
+# via gosu. We deliberately do NOT set `USER`: the entrypoint needs root to
+# chmod the root-owned mount. The net runtime user is still ${AGENT}.
+COPY app/container_handlers/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.sh \
+    && chmod +x /usr/local/bin/entrypoint.sh
 
 WORKDIR /sandbox_data
 
-ARG SKILL_LINK=https://github.com/anthropics/skills.git
-
-RUN git clone ${SKILL_LINK}
-
-RUN mv /sandbox_data/skills/skills/pdf \
-       /sandbox_data/skills/skills/docx \
-       /sandbox_data/skills/skills/xlsx \
-       /sandbox_data/default_skills && rm -rf /sandbox_data/skills/
-
-RUN chown -R ${CODE}:${CODE} /sandbox_data/default_skills \
-    && chmod -R 755 /sandbox_data/default_skills \
-    && chown -R ${CODE}:${CODE} /sandbox_data/sessions \
-    && chmod -R 755 /sandbox_data/sessions
-
-USER ${AGENT}
-
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["sleep", "infinity"]

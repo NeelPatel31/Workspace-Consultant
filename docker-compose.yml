@@ -38,7 +38,7 @@ services:
       - seccomp:unconfined
       - apparmor:unconfined
     volumes:
-      - ./sandbox_data/sessions:/sandbox_data/sessions
+      - ./sandbox_data:/sandbox_data
 
 volumes:
   sandbox_data:
