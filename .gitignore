@@ -10,4 +10,4 @@ wheels/
 .venv
 .env
 *.log
-sandbox_data/
+sandbox_data/sessions/
