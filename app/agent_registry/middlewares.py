@@ -4,7 +4,7 @@ from langchain.agents.middleware import ToolCallRequest, AgentMiddleware, ModelR
 from langchain_core.messages import ToolMessage, SystemMessage
 from langgraph.config import get_stream_writer
 from langgraph.types import Command
-from langchain.agents.middleware import SummarizationMiddleware
+from langchain.agents.middleware import SummarizationMiddleware, HumanInTheLoopMiddleware
 
 from .llms import model
 from app.utils import logger
@@ -17,6 +17,12 @@ summarization_middleware = SummarizationMiddleware(
     keep=("messages", 20)
 )
 
+present_files_hitl_middleware = HumanInTheLoopMiddleware(
+    interrupt_on={
+        "present_files": {"allowed_decisions": ["approve", "edit", "reject"]},
+    },
+    description_prefix="The agent wants to present files to the user",
+)
 
 class SkillsMiddleware(AgentMiddleware):
 

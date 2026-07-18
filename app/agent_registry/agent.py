@@ -1,7 +1,7 @@
 from langchain.agents import create_agent
 from langgraph.checkpoint.memory import InMemorySaver 
 
-from .middlewares import summarization_middleware, SkillsMiddleware
+from .middlewares import summarization_middleware, SkillsMiddleware, present_files_hitl_middleware
 from .state import DeepAgentState
 from .tools import (
     write_todos,
@@ -50,6 +50,10 @@ async def get_deep_agent():
             system_prompt=INSTRUCTION,
             state_schema=DeepAgentState,
             checkpointer=checkpointer,
-            middleware=[summarization_middleware, SkillsMiddleware()],
+            middleware=[
+                summarization_middleware,
+                SkillsMiddleware(),
+                present_files_hitl_middleware,
+            ],
         )
     return _deep_agent

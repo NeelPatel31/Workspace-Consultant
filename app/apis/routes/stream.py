@@ -8,12 +8,13 @@ from app.apis.controllers.chat_operations import (
     ActiveRunError,
     cancel_chat,
     get_chat_status,
+    resume_chat,
     start_chat,
     stream_chat_events,
 )
 from app.apis.controllers.file_operations import InMemoryUpload
 from app.utils import logger
-from app.validation_models import StreamEventsRequest
+from app.validation_models import ResumeGraphRequest, StreamEventsRequest
 
 stream_router = APIRouter(tags=["stream"])
 
@@ -81,6 +82,26 @@ async def stream_events_endpoint(request: StreamEventsRequest):
             yield line
 
     return StreamingResponse(generate(), media_type="text/event-stream")
+
+
+@stream_router.post("/resume-graph")
+async def resume_graph_endpoint(request: ResumeGraphRequest):
+    """Resume a human-in-the-loop interrupt with the reviewer's decisions.
+
+    The run continues on the same prompt_id / stream, so the client keeps
+    reading events from its existing connection.
+    """
+    try:
+        await resume_chat(request.session_id, request.prompt_id, request.decisions)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ActiveRunError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error("Failed to resume chat: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    return JSONResponse(content={"prompt_id": request.prompt_id, "status": "resumed"})
 
 
 @stream_router.get("/thread-status/{session_id}")

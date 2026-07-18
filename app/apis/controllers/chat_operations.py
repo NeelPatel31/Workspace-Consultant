@@ -5,6 +5,7 @@ import uuid
 from collections.abc import AsyncGenerator
 
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+from langgraph.types import Command
 
 from app.agent_registry import get_deep_agent
 from app.container_handlers.constants import AI_TOKEN_BATCH_SIZE
@@ -72,6 +73,23 @@ def _normalize_custom(payload) -> tuple[str, dict] | None:
     return None
 
 
+def _interrupt_event(interrupts) -> dict:
+    """Normalize a LangGraph interrupt tuple into a streamable payload.
+
+    The HumanInTheLoopMiddleware raises a single interrupt whose ``value`` holds
+    the ``action_requests`` (the pending tool calls) and ``review_configs``
+    (allowed decisions per tool). We forward these to the client so it can render
+    the approve / edit / reject UI.
+    """
+    interrupt = interrupts[0]
+    value = getattr(interrupt, "value", {}) or {}
+    return {
+        "interrupt_id": getattr(interrupt, "id", None),
+        "action_requests": value.get("action_requests", []),
+        "review_configs": value.get("review_configs", []),
+    }
+
+
 def _ai_tool_call_event(message: AIMessage) -> dict:
     return {
         "text": message.content or None,
@@ -134,21 +152,62 @@ async def start_chat(
         await _push(prompt_id, "upload.complete", {"files": uploaded_records})
         await _push(prompt_id, "user.message", {"text": user_query, "files": uploaded_records})
 
-        task = asyncio.create_task(_run_agent(prompt_id, session_id, query))
-        _background_tasks.add(task)
-        task.add_done_callback(_background_tasks.discard)
-        _active_agent_tasks[session_id] = task
-        _active_prompt_ids[session_id] = prompt_id
-
-        def _remove_active_task(completed_task: asyncio.Task) -> None:
-            if _active_agent_tasks.get(session_id) is completed_task:
-                _active_agent_tasks.pop(session_id, None)
-                _active_prompt_ids.pop(session_id, None)
-
-        task.add_done_callback(_remove_active_task)
+        _launch_agent_task(session_id, prompt_id, query)
         return prompt_id
     finally:
         _starting_sessions.discard(session_id)
+
+
+def _launch_agent_task(
+    session_id: str,
+    prompt_id: str,
+    agent_input,
+    *,
+    is_resume: bool = False,
+) -> asyncio.Task:
+    """Create, track and auto-clean the background agent task for a session."""
+    task = asyncio.create_task(
+        _run_agent(prompt_id, session_id, agent_input, is_resume=is_resume)
+    )
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+    _active_agent_tasks[session_id] = task
+    _active_prompt_ids[session_id] = prompt_id
+
+    def _remove_active_task(completed_task: asyncio.Task) -> None:
+        if _active_agent_tasks.get(session_id) is completed_task:
+            _active_agent_tasks.pop(session_id, None)
+            _active_prompt_ids.pop(session_id, None)
+
+    task.add_done_callback(_remove_active_task)
+    return task
+
+
+async def resume_chat(
+    session_id: str,
+    prompt_id: str,
+    decisions: list[dict],
+) -> None:
+    """Resume a paused (interrupted) agent run with the human's decisions.
+
+    The run is resumed on the *same* prompt_id / Redis stream so the already
+    connected client keeps consuming events without reconnecting to a new
+    stream. Decisions are forwarded verbatim via ``Command(resume=...)``.
+    """
+    if not await prompt_belongs_to_session(session_id, prompt_id):
+        raise LookupError(
+            f"prompt_id '{prompt_id}' does not belong to session '{session_id}'"
+        )
+
+    status = await get_thread_status(session_id)
+    if status != "interrupted":
+        raise ActiveRunError(
+            f"Session '{session_id}' is not awaiting a decision (status: {status})"
+        )
+
+    await set_thread_status(session_id, "running")
+    command = Command(resume={"decisions": decisions})
+    _launch_agent_task(session_id, prompt_id, command, is_resume=True)
 
 
 async def get_chat_status(session_id: str) -> str | None:
@@ -245,27 +304,43 @@ async def _repair_cancelled_tool_calls(agent, config: dict) -> None:
         await agent.aupdate_state(config, {"messages": missing_messages}, as_node="tools")
 
 
-async def _run_agent(prompt_id: str, session_id: str, query: str) -> None:
-    """Stream the agent's response into the Redis stream for ``prompt_id``."""
+async def _run_agent(
+    prompt_id: str,
+    session_id: str,
+    agent_input,
+    *,
+    is_resume: bool = False,
+) -> None:
+    """Stream the agent's response into the Redis stream for ``prompt_id``.
+
+    ``agent_input`` is either a user query string (fresh run) or a
+    ``Command(resume=...)`` when resuming a human-in-the-loop interrupt.
+    """
     _started_agent_sessions.add(session_id)
     agent = None
     stream = None
     cancelled = False
+    interrupted = False
     config = {"configurable": {"thread_id": session_id}}
     try:
         agent = await get_deep_agent()
 
-        # Defensive repair: a previously cancelled/crashed run may have left an
-        # AIMessage with unanswered tool calls in this thread's checkpoint.
-        # Providers reject any history where a tool call lacks a tool result, so
-        # sanitize before we send this thread's messages to the model. This runs
-        # in a clean (non-cancelled) context and is the primary guarantee that a
-        # new request is always accepted.
-        await _repair_cancelled_tool_calls(agent, config)
+        if is_resume:
+            # Resuming a paused run: state is already consistent (an interrupt is
+            # a clean pause), so we pass the resume Command straight through.
+            input_state = agent_input
+        else:
+            # Defensive repair: a previously cancelled/crashed run may have left an
+            # AIMessage with unanswered tool calls in this thread's checkpoint.
+            # Providers reject any history where a tool call lacks a tool result, so
+            # sanitize before we send this thread's messages to the model. This runs
+            # in a clean (non-cancelled) context and is the primary guarantee that a
+            # new request is always accepted.
+            await _repair_cancelled_tool_calls(agent, config)
 
-        hm = HumanMessage(content=query)
-        logger.debug(hm.pretty_repr())
-        input_state = {"messages": [hm]}
+            hm = HumanMessage(content=agent_input)
+            logger.debug(hm.pretty_repr())
+            input_state = {"messages": [hm]}
 
         token_batcher = _TokenBatcher(AI_TOKEN_BATCH_SIZE)
 
@@ -296,6 +371,17 @@ async def _run_agent(prompt_id: str, session_id: str, query: str) -> None:
 
             elif chunk_type == "updates":
                 await _flush_token_batch()
+                if "__interrupt__" in chunk_data:
+                    # Human-in-the-loop: the agent paused awaiting a decision.
+                    # Forward the pending action and stop consuming the stream;
+                    # the run is resumed later via ``resume_chat``.
+                    await _push(
+                        prompt_id,
+                        "interrupt.request",
+                        _interrupt_event(chunk_data["__interrupt__"]),
+                    )
+                    interrupted = True
+                    continue
                 for _source, update in chunk_data.items():
                     if not isinstance(update, dict):
                         continue
@@ -315,8 +401,13 @@ async def _run_agent(prompt_id: str, session_id: str, query: str) -> None:
 
         await _flush_token_batch()
 
-        await set_thread_status(session_id, "complete")
-        await _push(prompt_id, "stream.end", {})
+        if interrupted:
+            # Leave the stream open (no stream.end / mark_done) so the client
+            # keeps long-polling until the human decision resumes the run.
+            await set_thread_status(session_id, "interrupted")
+        else:
+            await set_thread_status(session_id, "complete")
+            await _push(prompt_id, "stream.end", {})
 
     except asyncio.CancelledError:
         cancelled = True
@@ -346,7 +437,10 @@ async def _run_agent(prompt_id: str, session_id: str, query: str) -> None:
             await _push(prompt_id, "stream.end", {})
 
         _started_agent_sessions.discard(session_id)
-        await mark_done(prompt_id)
+        if not interrupted:
+            # On interrupt the stream must stay alive for the resumed run to keep
+            # pushing into the same prompt_id; marking done would close it.
+            await mark_done(prompt_id)
 
 
 async def stream_chat_events(

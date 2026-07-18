@@ -73,6 +73,24 @@ def iter_stream_events(
                         break
 
 
+def resume_graph(
+    api_base: str,
+    session_id: str,
+    prompt_id: str,
+    decisions: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Resume a paused human-in-the-loop run with the reviewer's decisions."""
+    payload = {
+        "session_id": session_id,
+        "prompt_id": prompt_id,
+        "decisions": decisions,
+    }
+    with httpx.Client(timeout=None) as client:
+        response = client.post(f"{api_base.rstrip('/')}/resume-graph", json=payload)
+        response.raise_for_status()
+        return response.json()
+
+
 def cancel_graph(api_base: str, session_id: str) -> dict[str, Any]:
     """Request cancellation of the active generation for a session."""
     with httpx.Client(timeout=None) as client:
