@@ -9,3 +9,4 @@ class Todo(TypedDict):
 
 class DeepAgentState(AgentState):
     todos: NotRequired[list[Todo]]
+    presented_files: NotRequired[list[Dict[str, str]]]

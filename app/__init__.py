@@ -11,10 +11,12 @@ from app.utils import connect_redis, close_redis, init_db, close_db
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await connect_redis()
-    await init_db()
+    # Postgres is currently unused (in-memory checkpointer). Skip DB connection
+    # so no psycopg pool is opened. Kept intact for when Postgres is re-enabled.
+    # await init_db()
     yield
     await close_redis()
-    await close_db()
+    # await close_db()
 
 
 

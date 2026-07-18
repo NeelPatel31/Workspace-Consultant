@@ -39,3 +39,45 @@ READ_TODOS_DESCRIPTION = """Read the current todo list from agent state.
 
 ## Returns
 A formatted summary of all todos with status, or a message if the list is empty."""
+
+
+BASH_TOOL_DESCRIPTION = """Execute a bash command in the sandboxed container filesystem.
+
+Use for running Python scripts (especially for binary formats like PDF, DOCX, XLSX), shell utilities, and multi-step command pipelines.
+Prefer direct file tools (`view_file`, `str_replace`, `create_file`, `insert`) for plain-text files.
+
+Commands time out after at most 30 seconds. Do not run destructive or open-ended commands (e.g. `rm -rf /`, fork bombs, long-running servers)."""
+
+
+VIEW_FILE_DESCRIPTION = """View the contents of a plain-text file with line numbers.
+
+Use only for text-based files (`.txt`, `.py`, `.md`, `.csv`, `.json`, etc.).
+For binary formats (PDF, DOCX, XLSX, images), use `bash_tool` with an appropriate Python library instead.
+
+Supports optional line range and character limit for large files."""
+
+
+STR_REPLACE_DESCRIPTION = """Replace an exact string in a plain-text file.
+
+The `old_string` must match exactly (including whitespace). Use only on text-based files.
+For binary formats, use `bash_tool` with Python instead."""
+
+
+CREATE_FILE_DESCRIPTION = """Create a new plain-text file with the given content.
+
+Use `/workspace/scratchpad` for temporary or intermediate files.
+Use `/workspace/output` for files you intend to share with the user (then call `present_files`).
+Not for binary formats — use `bash_tool` with Python for those."""
+
+
+INSERT_DESCRIPTION = """Insert text at a specific line in a plain-text file.
+
+Line numbers are 1-based. Use only on text-based files.
+For binary formats, use `bash_tool` with Python instead."""
+
+
+PRESENT_FILES_DESCRIPTION = """Share one or more files with the user for download.
+
+Files must already exist under `/workspace/output` before calling this tool.
+Without this step, the user cannot see or download files you created.
+Call after writing final deliverables to `/workspace/output`."""

@@ -1,9 +1,56 @@
+from collections.abc import Awaitable, Callable
+
+from langchain.agents.middleware import ToolCallRequest, AgentMiddleware, ModelRequest, ModelResponse
+from langchain_core.messages import ToolMessage, SystemMessage
+from langgraph.types import Command
 from langchain.agents.middleware import SummarizationMiddleware
 
 from .llms import model
+from app.utils import logger
+from app.agent_registry.prompts import SEPERATOR, SKILL_USAGE_INSTRUCTIONS
+from app.agent_registry.skills_helper import get_skills_xml
 
 summarization_middleware = SummarizationMiddleware(
     model=model,
     trigger=[("fraction", 0.6), ("messages", 100)],
     keep=("messages", 20)
 )
+
+
+class SkillsMiddleware(AgentMiddleware):
+
+    async def awrap_model_call(
+            self,
+            request: ModelRequest,
+            handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
+    ) -> ModelResponse:
+        CURRENTLY_AVAILABLE_SKILLS = get_skills_xml()
+        if not CURRENTLY_AVAILABLE_SKILLS:
+            return await handler(request)
+
+        skill_addendum = SEPERATOR + SKILL_USAGE_INSTRUCTIONS.format(
+            loaded_skills=CURRENTLY_AVAILABLE_SKILLS
+        )
+        new_content = list(request.system_message.content_blocks) + [
+            {"type": "text", "text": skill_addendum}
+        ]
+        new_system_message = SystemMessage(content=new_content)
+        return await handler(request.override(system_message=new_system_message))
+
+    async def awrap_tool_call(
+            self,
+            request: ToolCallRequest,
+            handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command]],
+    ) -> ToolMessage | Command:
+        try:
+            result = await handler(request)
+            message = result
+            if isinstance(result, Command):
+                messages = (result.update or {}).get("messages") or []
+                message = messages[-1]
+
+            logger.info("\n" + message.pretty_repr())
+            return result
+        except Exception as exc:
+            logger.error("Tool failed: %s", exc)
+            raise

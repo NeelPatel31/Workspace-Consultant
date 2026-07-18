@@ -23,8 +23,8 @@ def _selector_loop_factory() -> asyncio.AbstractEventLoop:
 
 
 if __name__ == "__main__":
-    if sys.platform == "win32":
-        # Psycopg async cannot use Windows' default ProactorEventLoop.
-        asyncio.run(_serve(), loop_factory=_selector_loop_factory)
-    else:
-        uvicorn.run(app, host=settings.APP_HOST, port=settings.APP_PORT)
+    # if sys.platform == "win32":
+    #     # Psycopg async cannot use Windows' default ProactorEventLoop.
+    #     asyncio.run(_serve(), loop_factory=_selector_loop_factory)
+    # else:
+    uvicorn.run(app, host=settings.APP_HOST, port=settings.APP_PORT)

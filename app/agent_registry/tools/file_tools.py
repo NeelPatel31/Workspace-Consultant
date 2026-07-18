@@ -1,0 +1,243 @@
+from langchain.tools import ToolRuntime, tool
+from langchain_core.messages import ToolMessage
+from langgraph.config import get_stream_writer
+from langgraph.types import Command
+
+
+from ...container_handlers import CONTAINER_MANAGER
+from ...container_handlers.errors import ContainerFileSystemError
+from ...utils import logger
+from .executor import (
+    create_container_file,
+    insert_in_container_file,
+    present_container_files,
+    str_replace_in_container_file,
+    view_container_path_content,
+)
+from .tool_descriptions import (
+    BASH_TOOL_DESCRIPTION,
+    CREATE_FILE_DESCRIPTION,
+    INSERT_DESCRIPTION,
+    PRESENT_FILES_DESCRIPTION,
+    STR_REPLACE_DESCRIPTION,
+    VIEW_FILE_DESCRIPTION,
+)
+from ...container_handlers.constants import COMMAND_TIMEOUT_SEC
+
+
+def _session_id(runtime: ToolRuntime) -> str:
+    return runtime.config.get("configurable", {})["thread_id"]
+
+
+def _file_tool_response(
+    runtime: ToolRuntime,
+    feedback: str,
+    *,
+    is_error: bool = False,
+) -> Command:
+    return Command(
+        update={
+            "messages": [
+                ToolMessage(
+                    feedback,
+                    tool_call_id=runtime.tool_call_id,
+                    status="error" if is_error else "success",
+                )
+            ],
+        }
+    )
+
+
+@tool(description=BASH_TOOL_DESCRIPTION, parse_docstring=True)
+async def bash_tool(
+    description: str,
+    command: str,
+    runtime: ToolRuntime,
+    restart: bool = False,
+    timeout: int | None = None,
+):
+    """Execute a bash command in the file system.
+
+    Args:
+        description: The description of the command to execute.
+        command: The bash command to execute.
+        runtime: The runtime of the tool.
+        restart: Whether to restart the command.
+        timeout: The timeout for the command.
+    """
+    try:
+        print(f"Executing command: {command}")
+        session_id = _session_id(runtime)
+        new_timeout = COMMAND_TIMEOUT_SEC if not timeout else min(timeout, COMMAND_TIMEOUT_SEC)
+        feedback, is_error = await CONTAINER_MANAGER.bash_tool_helper(
+            session_id, command, new_timeout, restart
+        )
+        logger.info(f"Feedback: {feedback}")
+        logger.info(f"Is error: {is_error}")
+    except Exception as e:
+        logger.error(f"Error executing command: {e}")
+        feedback = f"Error: {e}"
+        is_error = True
+
+    return _file_tool_response(runtime, feedback, is_error=is_error)
+
+
+@tool(description=VIEW_FILE_DESCRIPTION, parse_docstring=True)
+async def view_file(
+    path: str,
+    description: str,
+    runtime: ToolRuntime,
+    view_range: list[int] | None = None,
+    max_chars: int | None = None,
+) -> Command:
+    """View the contents of a file in the file system.
+
+    Args:
+        path: The path of the file to view.
+        description: The description of the file to view.
+        runtime: The runtime of the tool.
+        view_range: The range of lines to view.
+        max_chars: The maximum number of characters to view.
+    """
+    try:
+        msg = await view_container_path_content(
+            _session_id(runtime),
+            path,
+            view_range=view_range,
+            max_chars=max_chars,
+        )
+    except ContainerFileSystemError as exc:
+        return _file_tool_response(runtime, f"Error: {exc}", is_error=True)
+    except Exception as e:
+        logger.error(f"Error viewing file: {e}")
+        return _file_tool_response(runtime, f"Error: {e}", is_error=True)
+
+    return _file_tool_response(runtime, msg)
+
+
+@tool(description=STR_REPLACE_DESCRIPTION, parse_docstring=True)
+async def str_replace(
+    path: str,
+    old_string: str,
+    new_string: str,
+    description: str,
+    runtime: ToolRuntime,
+) -> Command:
+    """Replace a string in a file in the file system.
+
+    Args:
+        path: The path of the file to replace the string in.
+        old_string: The old string to replace.
+        new_string: The new string to replace the old string with.
+        description: The description of the file to replace the string in.
+        runtime: The runtime of the tool.
+    """
+    try:
+        msg = await str_replace_in_container_file(
+            _session_id(runtime),
+            path,
+            old_string,
+            new_string,
+        )
+    except ContainerFileSystemError as exc:
+        return _file_tool_response(runtime, f"Error: {exc}", is_error=True)
+    except Exception as e:
+        logger.error(f"Error replacing string in file: {e}")
+        return _file_tool_response(runtime, f"Error: {e}", is_error=True)
+
+    return _file_tool_response(runtime, msg)
+
+
+@tool(description=CREATE_FILE_DESCRIPTION, parse_docstring=True)
+async def create_file(
+    path: str,
+    file_text: str,
+    description: str,
+    runtime: ToolRuntime,
+) -> Command:
+    """Create a file in the file system.
+
+    Args:
+        path: The path of the file to create.
+        file_text: The text to write to the file.
+        description: The description of the file to create.
+        runtime: The runtime of the tool.
+    """
+    try:
+        msg = await create_container_file(_session_id(runtime), path, file_text)
+    except ContainerFileSystemError as exc:
+        return _file_tool_response(runtime, f"Error: {exc}", is_error=True)
+    except Exception as e:
+        logger.error(f"Error creating file: {e}")
+        return _file_tool_response(runtime, f"Error: {e}", is_error=True)
+
+    return _file_tool_response(runtime, msg)
+
+
+@tool(description=INSERT_DESCRIPTION, parse_docstring=True)
+async def insert(
+    path: str,
+    insert_line: int,
+    insert_text: str,
+    description: str,
+    runtime: ToolRuntime,
+) -> Command:
+    """Insert text into a file at a specific line.
+
+    Args:
+        path: The path of the file to insert the text into.
+        insert_line: The line to insert the text at.
+        insert_text: The text to insert.
+        description: The description of the file to insert the text into.
+        runtime: The runtime of the tool.
+    """
+    try:
+        msg = await insert_in_container_file(
+            _session_id(runtime),
+            path,
+            insert_line,
+            insert_text,
+        )
+    except ContainerFileSystemError as exc:
+        return _file_tool_response(runtime, f"Error: {exc}", is_error=True)
+    except Exception as e:
+        logger.error(f"Error inserting text into file: {e}")
+        return _file_tool_response(runtime, f"Error: {e}", is_error=True)
+
+    return _file_tool_response(runtime, msg)
+
+
+@tool(description=PRESENT_FILES_DESCRIPTION, parse_docstring=True)
+async def present_files(
+    paths: list[str],
+    description: str,
+    runtime: ToolRuntime,
+) -> Command:
+    """Present one or more files to the user.
+
+    Args:
+        paths: The paths of the files to present.
+        description: The description of the file to present.
+        runtime: The runtime of the tool.
+    """
+    try:
+        msg, records = await present_container_files(_session_id(runtime), paths)
+        get_stream_writer()({"kind": "files.presented", "files": records})
+    except ContainerFileSystemError as exc:
+        return _file_tool_response(runtime, f"Error: {exc}", is_error=True)
+    except Exception as e:
+        logger.error(f"Error presenting file: {e}")
+        return _file_tool_response(runtime, f"Error: {e}", is_error=True)
+
+    return Command(
+        update={
+            "messages": [
+                ToolMessage(
+                    msg,
+                    tool_call_id=runtime.tool_call_id,
+                    status="success",
+                )
+            ],
+            "presented_files": records,
+        }
+    )
