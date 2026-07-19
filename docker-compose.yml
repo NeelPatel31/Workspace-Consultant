@@ -1,3 +1,5 @@
+version: '3.8'
+
 services:
   postgres:
     image: postgres:16
@@ -29,8 +31,8 @@ services:
   
   sandbox:
     build:
-      context: .
-      dockerfile: app/container_handlers/Dockerfile
+      context: ./app/container_handlers
+      dockerfile: Dockerfile
     image: sandbox:latest
     container_name: sandbox
     restart: unless-stopped
@@ -40,5 +42,35 @@ services:
     volumes:
       - ./sandbox_data:/sandbox_data
 
-volumes:
-  sandbox_data:
+  backend:
+    build: .
+    container_name: fastapi_backend
+    command: uv run main.py
+    ports:
+      - "4000:4000"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./sandbox_data:/app/sandbox_data
+    env_file:
+      - .env
+    environment:
+      - POSTGRES_HOST=postgres
+      - REDIS_HOST=redis
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build: .
+    container_name: streamlit_frontend
+    command: streamlit run streamlit_app/app.py
+    ports:
+      - "8501:8501"
+    env_file:
+      - .env
+    environment:
+      - API_BASE=http://backend:4000
+    depends_on:
+      - backend
