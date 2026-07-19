@@ -322,7 +322,10 @@ def main() -> None:
         st.header("Chat Files")
         render_chat_files(
             st.session_state.uploaded_documents,
-            st.session_state.shared_files
+            st.session_state.shared_files,
+            api_base=API_BASE,
+            session_id=st.session_state.session_id,
+            token=token,
         )
 
     for message in st.session_state.messages:

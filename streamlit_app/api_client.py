@@ -129,3 +129,29 @@ def stream_graph(
     """Backward-compatible convenience wrapper for synchronous consumers."""
     prompt_id = start_graph(api_base, session_id, user_query, files, token=token)
     yield from iter_stream_events(api_base, session_id, prompt_id, token=token)
+
+
+def download_file(
+    api_base: str,
+    session_id: str,
+    relative_path: str,
+    token: str | None = None,
+) -> bytes:
+    """Download a file from the server."""
+    base = api_base.rstrip("/")
+    headers = {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    params = {
+        "session_id": session_id,
+        "relative_path": relative_path,
+    }
+    with httpx.Client(timeout=None) as client:
+        response = client.get(
+            f"{base}/files/download",
+            params=params,
+            headers=headers,
+        )
+        response.raise_for_status()
+        return response.content
+

@@ -47,9 +47,23 @@ def render_ai_text(content: str) -> None:
         st.markdown(content)
 
 
+@st.cache_data(show_spinner="Downloading file from container...")
+def _download_file_cached(
+    api_base: str,
+    session_id: str,
+    relative_path: str,
+    token: str | None = None,
+) -> bytes:
+    from streamlit_app.api_client import download_file
+    return download_file(api_base, session_id, relative_path, token=token)
+
+
 def render_chat_files(
     uploaded_documents: list[dict[str, str]],
-    shared_files: list[dict[str, str]]
+    shared_files: list[dict[str, str]],
+    api_base: str | None = None,
+    session_id: str | None = None,
+    token: str | None = None,
 ) -> None:
     st.subheader("Uploaded documents")
     if uploaded_documents:
@@ -83,9 +97,35 @@ def render_chat_files(
                     key=f"dl-{file['container_path']}",
                 )
             else:
-                pass
+                if api_base and session_id:
+                    container_path = file["container_path"]
+                    if container_path.startswith("/workspace/"):
+                        relative_path = container_path[len("/workspace/"):]
+                    elif container_path.startswith("/workspace"):
+                        relative_path = container_path[len("/workspace"):].lstrip("/")
+                    else:
+                        relative_path = container_path.lstrip("/")
+
+                    try:
+                        file_data = _download_file_cached(
+                            api_base=api_base,
+                            session_id=session_id,
+                            relative_path=relative_path,
+                            token=token,
+                        )
+                        st.download_button(
+                            label=f"Download {file['file_name']}",
+                            data=file_data,
+                            file_name=file["file_name"],
+                            key=f"dl-{file['container_path']}",
+                        )
+                    except Exception as exc:
+                        st.error(f"Failed to load download data: {exc}")
+                else:
+                    st.warning("Download unavailable")
     else:
         st.caption("No files shared by the agent yet.")
+
 
 
 def render_message(message: dict[str, Any]) -> None:
