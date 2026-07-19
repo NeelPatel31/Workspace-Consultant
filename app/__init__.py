@@ -12,12 +12,16 @@ from app.utils import connect_redis, close_redis, init_db, close_db, trace_id_va
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await connect_redis()
-    # Postgres is currently unused (in-memory checkpointer). Skip DB connection
-    # so no psycopg pool is opened. Kept intact for when Postgres is re-enabled.
-    # await init_db()
+    if settings.is_linux:
+        await init_db()
+        logger.info("Postgres Database initialized")
+
     yield
+
     await close_redis()
-    # await close_db()
+    if settings.is_linux:
+        await close_db()
+        logger.info("Postgres Database closed")
 
 
 

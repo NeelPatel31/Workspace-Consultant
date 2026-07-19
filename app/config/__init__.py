@@ -1,4 +1,5 @@
 import os
+import sys
 from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
@@ -46,6 +47,10 @@ class Settings(BaseSettings):
     @property
     def redis_url(self) -> str:
         return f"redis://{self.REDIS_HOST}:{self.REDIS_PORT}/{self.REDIS_DB}"
+
+    @property
+    def is_linux(self) -> bool:
+        return sys.platform.startswith("linux")
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "allow"}
 

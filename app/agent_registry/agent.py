@@ -1,5 +1,4 @@
 from langchain.agents import create_agent
-from langgraph.checkpoint.memory import InMemorySaver 
 
 from .middlewares import summarization_middleware, SkillsMiddleware, present_files_hitl_middleware
 from .state import DeepAgentState
@@ -15,7 +14,7 @@ from .tools import (
 )
 from .prompts import MAIN_AGENT_INSTRUCTION, TODO_INSTRUCTION, SEPERATOR, FILESYSTEM_ENVIRONMENT_INSTRUCTION
 from .llms import model
-# from .checkpointers import get_checkpointer
+from .checkpointers import get_checkpointer
 
 all_tools = [
     write_todos,
@@ -42,8 +41,7 @@ _deep_agent = None
 async def get_deep_agent():
     global _deep_agent
     if _deep_agent is None:
-        # checkpointer = await get_checkpointer()
-        checkpointer = InMemorySaver()
+        checkpointer = await get_checkpointer()
         _deep_agent = create_agent(
             model=model,
             tools=all_tools,
