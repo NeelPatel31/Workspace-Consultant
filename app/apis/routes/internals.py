@@ -5,6 +5,7 @@ from fastapi.responses import Response, JSONResponse, StreamingResponse
 
 from app.utils import logger, postgres_health, redis_health, add_token, read_stream
 from app.validation_models import AddTokenRequest, ReadStreamRequest
+from app.agent_registry import check_llm_health
 
 internals_router = APIRouter(tags=["internals"])
 
@@ -31,15 +32,22 @@ async def health_check(response: Response):
         "services": {
             "postgres": await postgres_health(),
             "redis": await redis_health(),
+            "llm": await check_llm_health(),
         }
     }
 
     # Calculate response time
     health_status["response_time_ms"] = round((time.time() - start_time) * 1000, 2)
 
-    st = health_status["services"]["redis"] and health_status["services"]["postgres"]["healthy"]
-    health_status["status"] = "healthy" if st else "unhealthy"
-    response.status_code = 200 if st else 503
+    is_healthy = all([
+        health_status["services"]["redis"], 
+        health_status["services"]["postgres"]["healthy"],
+        health_status["services"]["llm"]
+    ])
+
+    health_status["status"] = "healthy" if is_healthy else "unhealthy"
+    response.status_code = 200 if is_healthy else 503
+
     logger.info(f"Health check returned {health_status['status']} status: {health_status}")
     return health_status
 
