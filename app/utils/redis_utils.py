@@ -9,7 +9,9 @@ STREAM_PREFIX = "stream:"
 SESSION_PREFIX = "session:"
 PROGRESS_PREFIX = "progress:"
 THREAD_STATUS_PREFIX = "thread-status:"
+SESSION_OWNER_PREFIX = "session_owner:"
 STREAM_TTL_SECONDS = 300
+THREAD_TTL_SECONDS = 400
 DONE_TOKEN = "[DONE]"
 
 _redis: aioredis.Redis | None = None
@@ -60,7 +62,7 @@ async def set_thread_status(session_id: str, status: str) -> None:
     if _redis is None:
         raise RuntimeError("Redis is not initialized. Call connect_redis() first.")
 
-    await _redis.set(_thread_status_key(session_id), status, ex=STREAM_TTL_SECONDS)
+    await _redis.set(_thread_status_key(session_id), status, ex=THREAD_TTL_SECONDS)
 
 
 async def get_thread_status(session_id: str) -> str | None:
@@ -146,3 +148,19 @@ async def read_stream(
                     return
 
                 yield entry_id, token
+
+
+async def get_session_owner(session_id: str) -> str | None:
+    """Return the stored owner user ID for a session."""
+    if _redis is None:
+        raise RuntimeError("Redis is not initialized. Call connect_redis() first.")
+
+    return await _redis.get(f"{SESSION_OWNER_PREFIX}{session_id}")
+
+
+async def set_session_owner(session_id: str, owner: str) -> None:
+    """Set the owner user ID for a session."""
+    if _redis is None:
+        raise RuntimeError("Redis is not initialized. Call connect_redis() first.")
+
+    await _redis.set(f"{SESSION_OWNER_PREFIX}{session_id}", owner, ex=THREAD_TTL_SECONDS)

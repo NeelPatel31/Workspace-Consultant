@@ -1,5 +1,5 @@
+import os
 from pydantic_settings import BaseSettings
-
 
 class Settings(BaseSettings):
     POSTGRES_HOST: str
@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     LANGSMITH_API_KEY: str
     LANGSMITH_PROJECT: str
 
+    USER_A_TOKEN: str
+    USER_B_TOKEN: str
+
 
     @property
     def postgres_url(self) -> str:
@@ -49,7 +52,6 @@ class Settings(BaseSettings):
 
 settings = Settings()
 
-import os
 
 if settings.LANGSMITH_TRACING:
     os.environ["LANGCHAIN_TRACING_V2"] = "true"

@@ -5,6 +5,9 @@ import threading
 import uuid
 from pathlib import Path
 
+from dotenv import load_dotenv, find_dotenv
+load_dotenv(find_dotenv())
+
 _PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
@@ -39,6 +42,15 @@ def _init_state() -> None:
         st.session_state.shared_files = []
     if "active_run" not in st.session_state:
         st.session_state.active_run = None
+    if "active_user" not in st.session_state:
+        st.session_state.active_user = "User A"
+
+
+def _get_active_token() -> str:
+    active_user = st.session_state.get("active_user", "User A")
+    if active_user == "User A":
+        return os.getenv("USER_A_TOKEN", "token_a")
+    return os.getenv("USER_B_TOKEN", "token_b")
 
 
 def _new_session() -> None:
@@ -49,10 +61,10 @@ def _new_session() -> None:
     st.session_state.active_run = None
 
 
-def _consume_events(api_base: str, session_id: str, prompt_id: str, events: queue.Queue) -> None:
+def _consume_events(api_base: str, session_id: str, prompt_id: str, events: queue.Queue, token: str | None = None) -> None:
     """Read blocking SSE in a worker; Streamlit state is only changed on its thread."""
     try:
-        for packet in iter_stream_events(api_base, session_id, prompt_id):
+        for packet in iter_stream_events(api_base, session_id, prompt_id, token=token):
             events.put(packet)
     except Exception as exc:
         events.put({"event": "error", "data": {"message": str(exc)}})
@@ -133,7 +145,7 @@ def _render_active_run() -> None:
         if not ended and not run["cancel_requested"]:
             if st.button("End", key=f"end-{run['prompt_id']}"):
                 try:
-                    cancel_graph(API_BASE, st.session_state.session_id)
+                    cancel_graph(API_BASE, st.session_state.session_id, token=_get_active_token())
                     run["cancel_requested"] = True
                 except Exception as exc:
                     st.error(f"Could not stop generation: {exc}")
@@ -159,6 +171,7 @@ def _submit_decisions(run: dict, decisions: list[dict]) -> None:
             st.session_state.session_id,
             run["prompt_id"],
             decisions,
+            token=_get_active_token(),
         )
     except Exception as exc:
         st.error(f"Could not submit decision: {exc}")
@@ -252,11 +265,12 @@ def _start_run(user_text: str, attached_files: list) -> None:
         "text": user_text,
         "files": [{"file_name": f.name, "host_path": "", "container_path": ""} for f in attached_files],
     }
-    prompt_id = start_graph(API_BASE, st.session_state.session_id, user_text, attached_files)
+    token = _get_active_token()
+    prompt_id = start_graph(API_BASE, st.session_state.session_id, user_text, attached_files, token=token)
     events: queue.Queue = queue.Queue()
     worker = threading.Thread(
         target=_consume_events,
-        args=(API_BASE, st.session_state.session_id, prompt_id, events),
+        args=(API_BASE, st.session_state.session_id, prompt_id, events, token),
         daemon=True,
     )
     st.session_state.messages.append(user_message)
@@ -289,12 +303,26 @@ def main() -> None:
             st.rerun()
 
     with st.sidebar:
+        st.header("Authentication")
+        selected_user = st.selectbox(
+            "Select User Profile",
+            options=["User A", "User B"],
+            index=0 if st.session_state.active_user == "User A" else 1,
+            key="active_user_select",
+        )
+        if selected_user != st.session_state.active_user:
+            st.session_state.active_user = selected_user
+            st.rerun()
+            
+        token = _get_active_token()
+        st.caption(f"Authenticated: **{selected_user}**")
+        st.caption(f"Token: `{token}`")
+        st.divider()
+
         st.header("Chat Files")
         render_chat_files(
             st.session_state.uploaded_documents,
-            st.session_state.shared_files,
-            API_BASE,
-            st.session_state.session_id,
+            st.session_state.shared_files
         )
 
     for message in st.session_state.messages:

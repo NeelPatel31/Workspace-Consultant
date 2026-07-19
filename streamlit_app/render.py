@@ -49,9 +49,7 @@ def render_ai_text(content: str) -> None:
 
 def render_chat_files(
     uploaded_documents: list[dict[str, str]],
-    shared_files: list[dict[str, str]],
-    api_base: str,
-    session_id: str,
+    shared_files: list[dict[str, str]]
 ) -> None:
     st.subheader("Uploaded documents")
     if uploaded_documents:
@@ -85,11 +83,7 @@ def render_chat_files(
                     key=f"dl-{file['container_path']}",
                 )
             else:
-                relative = f"output/{file['file_name']}"
-                st.markdown(
-                    f"[Download via API]({api_base}/files/download?"
-                    f"session_id={session_id}&relative_path={relative})"
-                )
+                pass
     else:
         st.caption("No files shared by the agent yet.")
 

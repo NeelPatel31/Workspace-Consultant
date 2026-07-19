@@ -15,6 +15,8 @@ from app.utils.redis_utils import (
     register_prompt,
     set_thread_status,
     stream_exists,
+    get_session_owner,
+    set_session_owner,
 )
 
 __all__ = [
@@ -35,4 +37,6 @@ __all__ = [
     "prompt_belongs_to_session",
     "get_thread_status",
     "set_thread_status",
+    "get_session_owner",
+    "set_session_owner",
 ]

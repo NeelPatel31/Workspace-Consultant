@@ -14,6 +14,7 @@ def start_graph(
     session_id: str,
     user_query: str,
     files: list[Any] | None = None,
+    token: str | None = None,
 ) -> str:
     """Start a graph run and return its Redis stream identifier."""
     base = api_base.rstrip("/")
@@ -27,9 +28,13 @@ def start_graph(
         mime = getattr(upload, "type", None) or "application/octet-stream"
         multipart_files.append(("files", (name, BytesIO(raw), mime)))
 
+    headers = {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
     with httpx.Client(timeout=None) as client:
         response = client.post(
-            f"{base}/stream-graph", data=data, files=multipart_files or None
+            f"{base}/stream-graph", data=data, files=multipart_files or None, headers=headers
         )
         response.raise_for_status()
         return response.json()["prompt_id"]
@@ -39,9 +44,14 @@ def iter_stream_events(
     api_base: str,
     session_id: str,
     prompt_id: str,
+    token: str | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Read SSE packets for an already-started graph run."""
     base = api_base.rstrip("/")
+    headers = {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
     with httpx.Client(timeout=None) as client:
 
         last_id = "0-0"
@@ -58,6 +68,7 @@ def iter_stream_events(
                 "POST",
                 f"{base}/stream-events",
                 json=payload,
+                headers=headers,
             ) as response:
                 response.raise_for_status()
                 for line in response.iter_lines():
@@ -78,6 +89,7 @@ def resume_graph(
     session_id: str,
     prompt_id: str,
     decisions: list[dict[str, Any]],
+    token: str | None = None,
 ) -> dict[str, Any]:
     """Resume a paused human-in-the-loop run with the reviewer's decisions."""
     payload = {
@@ -85,16 +97,24 @@ def resume_graph(
         "prompt_id": prompt_id,
         "decisions": decisions,
     }
+    headers = {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
     with httpx.Client(timeout=None) as client:
-        response = client.post(f"{api_base.rstrip('/')}/resume-graph", json=payload)
+        response = client.post(f"{api_base.rstrip('/')}/resume-graph", json=payload, headers=headers)
         response.raise_for_status()
         return response.json()
 
 
-def cancel_graph(api_base: str, session_id: str) -> dict[str, Any]:
+def cancel_graph(api_base: str, session_id: str, token: str | None = None) -> dict[str, Any]:
     """Request cancellation of the active generation for a session."""
+    headers = {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
     with httpx.Client(timeout=None) as client:
-        response = client.post(f"{api_base.rstrip('/')}/thread-cancel/{session_id}")
+        response = client.post(f"{api_base.rstrip('/')}/thread-cancel/{session_id}", headers=headers)
         response.raise_for_status()
         return response.json()
 
@@ -104,7 +124,8 @@ def stream_graph(
     session_id: str,
     user_query: str,
     files: list[Any] | None = None,
+    token: str | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Backward-compatible convenience wrapper for synchronous consumers."""
-    prompt_id = start_graph(api_base, session_id, user_query, files)
-    yield from iter_stream_events(api_base, session_id, prompt_id)
+    prompt_id = start_graph(api_base, session_id, user_query, files, token=token)
+    yield from iter_stream_events(api_base, session_id, prompt_id, token=token)
