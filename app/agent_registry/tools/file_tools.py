@@ -66,15 +66,6 @@ async def bash_tool(
     restart: bool = False,
     timeout: int | None = None,
 ):
-    # """Execute a bash command in the file system.
-
-    # Args:
-    #     description: The description of the command to execute.
-    #     command: The bash command to execute.
-    #     runtime: The runtime of the tool.
-    #     restart: Whether to restart the command.
-    #     timeout: The timeout for the command.
-    # """
     try:
         print(f"Executing command: {command}")
         session_id = _session_id(runtime)
@@ -108,15 +99,6 @@ async def view_file(
     view_range: list[int] | None = None,
     max_chars: int | None = None,
 ) -> Command:
-    # """View the contents of a file in the file system.
-
-    # Args:
-    #     path: The path of the file to view.
-    #     description: The description of the file to view.
-    #     runtime: The runtime of the tool.
-    #     view_range: The range of lines to view.
-    #     max_chars: The maximum number of characters to view.
-    # """
     try:
         msg = await view_container_path_content(
             _session_id(runtime),
@@ -149,15 +131,6 @@ async def str_replace(
     description: str,
     runtime: ToolRuntime,
 ) -> Command:
-    # """Replace a string in a file in the file system.
-
-    # Args:
-    #     path: The path of the file to replace the string in.
-    #     old_string: The old string to replace.
-    #     new_string: The new string to replace the old string with.
-    #     description: The description of the file to replace the string in.
-    #     runtime: The runtime of the tool.
-    # """
     try:
         msg = await str_replace_in_container_file(
             _session_id(runtime),
@@ -188,14 +161,6 @@ async def create_file(
     description: str,
     runtime: ToolRuntime,
 ) -> Command:
-    # """Create a file in the file system.
-
-    # Args:
-    #     path: The path of the file to create.
-    #     file_text: The text to write to the file.
-    #     description: The description of the file to create.
-    #     runtime: The runtime of the tool.
-    # """
     try:
         msg = await create_container_file(_session_id(runtime), path, file_text)
     except ContainerFileSystemError as exc:
@@ -223,15 +188,6 @@ async def insert(
     description: str,
     runtime: ToolRuntime,
 ) -> Command:
-    # """Insert text into a file at a specific line.
-
-    # Args:
-    #     path: The path of the file to insert the text into.
-    #     insert_line: The line to insert the text at.
-    #     insert_text: The text to insert.
-    #     description: The description of the file to insert the text into.
-    #     runtime: The runtime of the tool.
-    # """
     try:
         msg = await insert_in_container_file(
             _session_id(runtime),
@@ -260,13 +216,6 @@ async def present_files(
     description: str,
     runtime: ToolRuntime,
 ) -> Command:
-    # """Present one or more files to the user.
-
-    # Args:
-    #     paths: The paths of the files to present.
-    #     description: The description of the file to present.
-    #     runtime: The runtime of the tool.
-    # """
     try:
         msg, records = await present_container_files(_session_id(runtime), paths)
         get_stream_writer()({"kind": "files.presented", "files": records})

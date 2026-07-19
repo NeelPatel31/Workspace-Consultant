@@ -4,6 +4,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
+from typing import Any
 
 from app.config import settings
 
@@ -71,8 +72,6 @@ async def get_pool() -> AsyncConnectionPool:
     if _pool is None:
         raise RuntimeError("Database pool is not initialized. Call init_db() first.")
     return _pool
-
-from typing import Any
 
 
 async def postgres_health() -> dict[str, Any]:

@@ -121,6 +121,8 @@ class BashSession:
         host_dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(host_src, host_dest)
 
+        host_dest.chmod(0o665)
+
         # The bind mount makes the host file immediately visible in the
         # container; the agent reads it through the uploads dir's r-x bits.
         return f"Uploaded to {host_dest}"
