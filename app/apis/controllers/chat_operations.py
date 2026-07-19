@@ -13,6 +13,7 @@ from app.apis.controllers.file_operations import InMemoryUpload, upload_session_
 from app.utils import (
     add_token,
     get_thread_status,
+    get_trace_id,
     logger,
     mark_done,
     prompt_belongs_to_session,
@@ -321,7 +322,14 @@ async def _run_agent(
     stream = None
     cancelled = False
     interrupted = False
-    config = {"configurable": {"thread_id": session_id}}
+    config = {
+        "configurable": {
+            "thread_id": session_id
+        },
+        "metadata": {
+            "trace_id": get_trace_id()
+        }
+    }
     try:
         agent = await get_deep_agent()
 

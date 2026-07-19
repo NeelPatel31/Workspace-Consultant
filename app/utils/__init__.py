@@ -1,4 +1,4 @@
-from app.utils.custom_logger import get_logger
+from app.utils.custom_logger import get_logger, trace_id_var, get_trace_id
 
 logger = get_logger(__name__)
 
@@ -21,6 +21,8 @@ from app.utils.redis_utils import (
 
 __all__ = [
     "logger",
+    "trace_id_var",
+    "get_trace_id",
     "get_db",
     "init_db",
     "close_db",

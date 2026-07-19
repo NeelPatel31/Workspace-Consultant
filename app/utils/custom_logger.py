@@ -1,5 +1,16 @@
+import contextvars
 import logging
 import os
+
+trace_id_var = contextvars.ContextVar("trace_id", default="-")
+
+class TraceIdFilter(logging.Filter):
+    def filter(self, record):
+        record.trace_id = trace_id_var.get("-")
+        return True
+
+def get_trace_id() -> str:
+    return trace_id_var.get("-")
 
 class ColorFormatter(logging.Formatter):
     # ANSI escape codes for coloring log levels
@@ -21,13 +32,14 @@ class ColorFormatter(logging.Formatter):
         return formatted
 
 
-LOG_FORMAT = "[%(asctime)s] | %(levelname)-5s | %(filename)s: %(lineno)d |  - %(message)s"
+LOG_FORMAT = "[%(asctime)s] | [%(trace_id)s] | %(levelname)-5s | %(filename)s: %(lineno)d |  - %(message)s"
 # Always resolve the default log file path to the current working directory, unless overridden by LOG_FILE env var
 LOG_FILE = os.getenv("LOG_FILE", "./service.log")
 
 def get_logger(name: str = None, level: int = logging.DEBUG, log_to_file: bool = True) -> logging.Logger:
     logger = logging.getLogger(name)
     if not logger.handlers:
+        trace_filter = TraceIdFilter()
         # Console handler with color – force UTF-8 to avoid cp1252 errors on Windows
         stream_handler = logging.StreamHandler()
         stream_handler.stream = open(
@@ -39,11 +51,13 @@ def get_logger(name: str = None, level: int = logging.DEBUG, log_to_file: bool =
             buffering=1,
         )
         stream_handler.setFormatter(ColorFormatter(fmt=LOG_FORMAT))
+        stream_handler.addFilter(trace_filter)
         logger.addHandler(stream_handler)
         # Optional file handler (without color)
         if log_to_file:
             file_handler = logging.FileHandler(LOG_FILE)
             file_handler.setFormatter(logging.Formatter(fmt=LOG_FORMAT))
+            file_handler.addFilter(trace_filter)
             logger.addHandler(file_handler)
     logger.setLevel(level)
     logger.propagate = False
